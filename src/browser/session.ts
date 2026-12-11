@@ -147,6 +147,9 @@ export async function getContext(headless?: boolean): Promise<BrowserContext> {
   return contextPromise;
 }
 
+/** Whether a browser is launched or launching. A failed launch leaves none. */
+export const hasContext = (): boolean => contextPromise !== null;
+
 /** The single reused page. */
 async function getPage(): Promise<Page> {
   const ctx = await getContext();

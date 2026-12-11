@@ -80,7 +80,7 @@ import {
 import { parseLockTarget } from '../src/profile-lock.js';
 import { nodeCheck, displayCheck, cacheCheck, formatReport } from '../src/doctor.js';
 import { staleBuilds, cacheRoot } from '../src/browser-cache.js';
-import { pollUntil } from '../src/tools/status.js';
+import { explainProfileInUse, pollUntil } from '../src/tools/status.js';
 import {
   categoryPath,
   findCategory,
@@ -1991,6 +1991,27 @@ test('doctor: report shows fixes and counts failures', () => {
   assert.ok(out.includes('✗ Display'));
   assert.ok(out.includes('    use xvfb-run'));
   assert.ok(out.endsWith('1 problem(s) found.'));
+});
+
+test('a failure is blamed on a busy profile only when the browser could not start', async () => {
+  const fail = async (): Promise<string> => {
+    throw new Error('page.goto: Timeout 60000ms exceeded');
+  };
+  const holder = () => ({ host: 'laptop', pid: 4242 });
+  // Our own browser is up, so the lock is ours: the real error has to surface.
+  await assert.rejects(() => explainProfileInUse(fail, () => true, holder), /Timeout 60000ms/);
+  // The launch failed and another process holds the profile.
+  const text = await explainProfileInUse(fail, () => false, holder);
+  assert.match(text, /already in use by another process \(pid 4242\)/);
+  await assert.rejects(
+    () =>
+      explainProfileInUse(
+        fail,
+        () => false,
+        () => null,
+      ),
+    /Timeout/,
+  );
 });
 
 test('pollUntil: resolves on success, times out, and stops on abort', async () => {

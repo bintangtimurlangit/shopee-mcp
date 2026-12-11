@@ -1,20 +1,34 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { resetCooldown } from '../api/client.js';
-import { isLoggedIn, withPage, DOMAIN, BASE_URL, PROFILE_DIR } from '../browser/session.js';
+import {
+  hasContext,
+  isLoggedIn,
+  withPage,
+  DOMAIN,
+  BASE_URL,
+  PROFILE_DIR,
+} from '../browser/session.js';
 import { accountToolsSetting, setLoggedIn } from '../account-mode.js';
 import { profileInUseMessage, profileLockHolder } from '../profile-lock.js';
+import type { LockHolder } from '../profile-lock.js';
 import { tool } from './shared.js';
 
 /**
  * When the browser can't start because another process holds the profile, say
- * so plainly instead of surfacing Chromium's launch error.
+ * so plainly instead of surfacing Chromium's launch error. Only a failed launch
+ * is explained this way: once our own browser is up it holds the profile itself,
+ * and any other error would be blamed on that.
  */
-async function explainProfileInUse(fn: () => Promise<string>): Promise<string> {
+export async function explainProfileInUse(
+  fn: () => Promise<string>,
+  browserUp: () => boolean = hasContext,
+  lockHolder: () => LockHolder | null = () => profileLockHolder(PROFILE_DIR),
+): Promise<string> {
   try {
     return await fn();
   } catch (err) {
-    const holder = profileLockHolder(PROFILE_DIR);
+    const holder = browserUp() ? null : lockHolder();
     if (holder) return `🔒 ${profileInUseMessage(PROFILE_DIR, holder)}`;
     throw err;
   }
