@@ -2164,19 +2164,17 @@ test('formatCheckoutPreview: the figures, the protection flag, and nothing perso
 
 test('checkoutPreviewFrom: falls back to the named totals, reads coins and vouchers', () => {
   const p = checkoutPreviewFrom({
-    data: {
-      checkout_price_data: {
-        merchandise_subtotal: 1000000,
-        shipping_subtotal: 0,
-        total_payable: 900000,
-      },
-      promotion_data: {
-        use_coins: true,
-        coin_info: { coin_used: 50 },
-        voucher_info: { voucher_code: 'HEMAT', discount_value: 150000000 },
-      },
-      can_checkout: false,
+    checkout_price_data: {
+      merchandise_subtotal: 1000000,
+      shipping_subtotal: 0,
+      total_payable: 900000,
     },
+    promotion_data: {
+      use_coins: true,
+      coin_info: { coin_used: 50 },
+      voucher_info: { voucher_code: 'HEMAT', discount_value: 150000000 },
+    },
+    can_checkout: false,
   });
   assert.deepEqual(p.breakdown, [{ label: 'Merchandise subtotal', amount: 1000000 }]);
   const out = formatCheckoutPreview(p, 'IDR');

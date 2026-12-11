@@ -142,46 +142,44 @@ async function restoreSelection(
 interface CheckoutGetResponse {
   error?: number | null;
   error_msg?: string;
-  data?: {
-    checkout_price_data?: {
-      price_breakdown?: Array<{ id?: string; name?: string; value?: number }> | null;
-      merchandise_subtotal?: number;
-      shipping_subtotal?: number;
-      buyer_service_fee?: number;
-      insurance_subtotal?: number;
-      total_payable?: number;
-    } | null;
-    promotion_data?: {
-      use_coins?: boolean;
-      coin_info?: { coin_used?: number } | null;
-      voucher_info?: { voucher_code?: string | null; discount_value?: number } | null;
-    } | null;
-    shoporders?: Array<{
-      shop?: { shop_name?: string };
-      items?: Array<{
-        name?: string;
-        model_name?: string | null;
-        quantity?: number;
-        price?: number;
-        insurances?: Array<{ name?: string; premium?: number; selected?: boolean }> | null;
-      }> | null;
-      shipping_fee?: number;
+  checkout_price_data?: {
+    price_breakdown?: Array<{ id?: string; name?: string; value?: number }> | null;
+    merchandise_subtotal?: number;
+    shipping_subtotal?: number;
+    buyer_service_fee?: number;
+    insurance_subtotal?: number;
+    total_payable?: number;
+  } | null;
+  promotion_data?: {
+    use_coins?: boolean;
+    coin_info?: { coin_used?: number } | null;
+    voucher_info?: { voucher_code?: string | null; discount_value?: number } | null;
+  } | null;
+  shoporders?: Array<{
+    shop?: { shop_name?: string };
+    items?: Array<{
+      name?: string;
+      model_name?: string | null;
+      quantity?: number;
+      price?: number;
+      insurances?: Array<{ name?: string; premium?: number; selected?: boolean }> | null;
     }> | null;
-    shipping_orders?: Array<{
-      shoporder_indexes?: number[] | null;
-      selected_logistic_channelid?: number;
-      logistics?: {
-        logistic_channels?: Record<
-          string,
-          {
-            channel_data?: { name?: string } | null;
-            delivery_data?: { min_days?: number; max_days?: number } | null;
-          }
-        > | null;
-      } | null;
-    }> | null;
-    can_checkout?: boolean;
-  };
+    shipping_fee?: number;
+  }> | null;
+  shipping_orders?: Array<{
+    shoporder_indexes?: number[] | null;
+    selected_logistic_channelid?: number;
+    logistics?: {
+      logistic_channels?: Record<
+        string,
+        {
+          channel_data?: { name?: string } | null;
+          delivery_data?: { min_days?: number; max_days?: number } | null;
+        }
+      > | null;
+    } | null;
+  }> | null;
+  can_checkout?: boolean;
 }
 
 /** Everything preview_checkout reports. Money is raw (× 100000). Nothing personal fits here. */
@@ -212,7 +210,7 @@ const BREAKDOWN_LABELS: Record<string, string> = {
 
 /** Copy out the whitelisted fields. The address, phone, name and payment data are never read. */
 export function checkoutPreviewFrom(res: CheckoutGetResponse): CheckoutPreview {
-  const d = res.data ?? {};
+  const d = res;
   const price = d.checkout_price_data ?? {};
   const shoporders = d.shoporders ?? [];
 
