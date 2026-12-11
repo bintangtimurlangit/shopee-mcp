@@ -75,9 +75,9 @@ export function debug(msg: string): void {
 // Shopee gates product data behind per-request anti-fraud signatures that only
 // its own SDK, running in a non-detected browser, can mint. So we drive
 // CloakBrowser (a fingerprint-patched Chromium) against a persistent profile the
-// user logs into once (npm run login). We never hand-craft the signed request —
-// instead we navigate to the relevant page and intercept the response Shopee's
-// app fires (see captureJson).
+// user logs into once (the `login` tool or `shopee-mcp login`). We never
+// hand-craft the signed request — instead we navigate to the relevant page and
+// intercept the response Shopee's app fires (see captureJson).
 
 let contextPromise: Promise<BrowserContext> | null = null;
 // A close in progress. The profile directory is locked until it finishes, so a
