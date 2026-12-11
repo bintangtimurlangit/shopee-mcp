@@ -1,6 +1,7 @@
 {
   "name": "@bintangtimurlangit/shopee-mcp",
   "version": "0.3.0",
+  "mcpName": "io.github.bintangtimurlangit/shopee-mcp",
   "description": "An MCP server for exploring Shopee — product search and prices via an authenticated browser session. Discovery only, no seller features.",
   "author": "bintangtimurlangit",
   "license": "MIT",
