@@ -4,6 +4,7 @@ import { endCooldownIfClear, resetCooldown } from '../api/client.js';
 import {
   hasContext,
   isLoggedIn,
+  pollUntil,
   withPage,
   DOMAIN,
   BASE_URL,
@@ -32,31 +33,6 @@ export async function explainProfileInUse(
     if (holder) return `🔒 ${profileInUseMessage(PROFILE_DIR, holder)}`;
     throw err;
   }
-}
-
-/**
- * Call `check` every `intervalMs` until it returns true, `timeoutMs` passes, or
- * `signal` aborts. Resolves to whether `check` succeeded.
- */
-export async function pollUntil(
-  check: () => Promise<boolean>,
-  opts: {
-    timeoutMs: number;
-    intervalMs?: number;
-    signal?: AbortSignal;
-    onTick?: (elapsedMs: number) => void;
-  },
-): Promise<boolean> {
-  const start = Date.now();
-  const interval = opts.intervalMs ?? 2000;
-  while (!opts.signal?.aborted) {
-    if (await check()) return true;
-    const elapsed = Date.now() - start;
-    if (elapsed + interval > opts.timeoutMs) return false;
-    opts.onTick?.(elapsed);
-    await new Promise((r) => setTimeout(r, interval));
-  }
-  return false;
 }
 
 const NOT_LOGGED_IN_HINT =
@@ -174,6 +150,7 @@ export function registerStatusTools(server: McpServer): void {
           await page.bringToFront();
           return pollUntil(isLoggedIn, {
             timeoutMs: timeout_seconds * 1000,
+            intervalMs: 2000,
             signal: extra.signal,
             onTick,
           });

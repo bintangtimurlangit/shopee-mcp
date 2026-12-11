@@ -10,6 +10,7 @@ import {
   waitForButton,
 } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
+import { envMs } from '../utils/env.js';
 import { ToolError } from '../utils/errors.js';
 import { formatCount, formatPrice } from '../utils/format.js';
 import { optionTiers } from './product.js';
@@ -23,13 +24,8 @@ const MAX_STOCK_LOOKUPS = 30;
  * it's spent, so a long option list can't push the tool past the ~60s request
  * timeout most MCP clients default to. Partial results beat a dead request.
  */
-const STOCK_BUDGET_MS = parseBudgetMs(process.env.SHOPEE_VARIANT_BUDGET_MS);
-
-/** A budget under ~10s can't finish the page load, so it is ignored, not half-applied. */
-export function parseBudgetMs(raw: string | undefined, fallback = 50000): number {
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 10000 ? n : fallback;
-}
+// A budget under ~10s can't finish the page load, so it is ignored, not half-applied.
+const STOCK_BUDGET_MS = envMs(process.env.SHOPEE_VARIANT_BUDGET_MS, 50000, 10000);
 const SELECT_API = 'cart_panel/select_variation_pc';
 
 /** One variant, normalised for display. */

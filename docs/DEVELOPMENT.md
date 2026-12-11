@@ -73,6 +73,7 @@ src/
     actions.ts      # like_product, follow_shop, get_shop_vouchers, claim_shop_voucher
   utils/
     cache.ts        # in-memory TTL cache
+    env.ts          # reads a duration setting from the environment
     errors.ts       # turns errors into tool results
     format.ts       # prices, counts, dates, badges
 test/

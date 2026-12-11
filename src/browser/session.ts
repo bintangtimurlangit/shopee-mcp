@@ -1,7 +1,8 @@
 import { launchPersistentContext } from 'cloakbrowser';
 import os from 'node:os';
 import path from 'node:path';
-import { idleMsFrom, idleTimer } from './idle.js';
+import { idleTimer } from './idle.js';
+import { envMs } from '../utils/env.js';
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
 // cloakbrowser is pinned to 0.6.x because 0.7+ needs a license key on every
@@ -106,7 +107,8 @@ let closing: Promise<unknown> = Promise.resolve();
 // A login flow owns the window (see getContext); the idle close leaves it alone.
 let pinned = false;
 
-const IDLE_MS = idleMsFrom(process.env.SHOPEE_BROWSER_IDLE_MS);
+// Five minutes unless SHOPEE_BROWSER_IDLE_MS says otherwise; 0 means never.
+const IDLE_MS = envMs(process.env.SHOPEE_BROWSER_IDLE_MS, 5 * 60 * 1000);
 /** Wrap anything that uses the browser: it is closed after IDLE_MS without any. */
 const trackActivity = idleTimer(IDLE_MS, () => {
   if (pinned || !contextPromise) return;
@@ -328,23 +330,38 @@ export async function captureAll<T>(
 }
 
 /**
- * Poll until `collected` satisfies `done`, or the timeout passes. Resolves to
- * whether it was satisfied; `tick` runs between polls (e.g. to keep scrolling).
+ * Call `check` every `intervalMs` until it holds, `timeoutMs` passes, or
+ * `signal` aborts. Resolves to whether it held; `onTick` runs between checks
+ * (to keep scrolling, or to report progress).
  */
-export async function waitForCollected(
+export async function pollUntil(
+  check: () => boolean | Promise<boolean>,
+  opts: {
+    timeoutMs: number;
+    intervalMs?: number;
+    signal?: AbortSignal;
+    onTick?: (elapsedMs: number) => void | Promise<void>;
+  },
+): Promise<boolean> {
+  const start = Date.now();
+  while (!opts.signal?.aborted) {
+    if (await check()) return true;
+    const elapsed = Date.now() - start;
+    if (elapsed >= opts.timeoutMs) return false;
+    await opts.onTick?.(elapsed);
+    const wait = Math.min(opts.intervalMs ?? 500, opts.timeoutMs - elapsed);
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  return false;
+}
+
+/** pollUntil over the responses a capture has collected so far. */
+export const waitForCollected = (
   collected: CollectedResponse[],
   done: (c: CollectedResponse[]) => boolean,
   timeoutMs: number,
   tick?: () => Promise<void>,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (done(collected)) return true;
-    if (tick) await tick();
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  return done(collected);
-}
+): Promise<boolean> => pollUntil(() => done(collected), { timeoutMs, onTick: tick });
 
 // ─── Buttons ──────────────────────────────────────────────────────────────────
 //

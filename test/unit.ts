@@ -65,7 +65,7 @@ import {
   refreshAccountMode,
 } from '../src/account-mode.js';
 import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { buildVariantRows, parseBudgetMs, stockLookupLabels } from '../src/tools/variants.js';
+import { buildVariantRows, stockLookupLabels } from '../src/tools/variants.js';
 import {
   shopeeCapture,
   endCooldownIfClear,
@@ -75,14 +75,13 @@ import {
   ShopeeAPIError,
   ShopeeAuthRequiredError,
   assertNotCoolingDown,
-  cooldownMsFrom,
   resetCooldown,
   spaceWrites,
 } from '../src/api/client.js';
 import { parseLockTarget } from '../src/profile-lock.js';
 import { nodeCheck, displayCheck, cacheCheck, formatReport } from '../src/doctor.js';
 import { pruneBuilds, staleBuilds, cacheRoot } from '../src/browser-cache.js';
-import { explainProfileInUse, pollUntil } from '../src/tools/status.js';
+import { explainProfileInUse } from '../src/tools/status.js';
 import {
   categoryPath,
   findCategory,
@@ -118,9 +117,17 @@ import type { CartItem } from '../src/tools/cart.js';
 // The anti-bot pause is module state; one test tripping it must not block the next.
 afterEach(resetCooldown);
 import { cached } from '../src/utils/cache.js';
-import { regionFor, localeFrom, clickButton, exactly } from '../src/browser/session.js';
+import {
+  regionFor,
+  localeFrom,
+  clickButton,
+  exactly,
+  pollUntil,
+  waitForCollected,
+} from '../src/browser/session.js';
 import type { ButtonPattern } from '../src/browser/session.js';
-import { idleMsFrom, idleTimer } from '../src/browser/idle.js';
+import { idleTimer } from '../src/browser/idle.js';
+import { envMs } from '../src/utils/env.js';
 import type { Page } from 'playwright-core';
 import type {
   SearchItem,
@@ -1245,14 +1252,6 @@ test('stockLookupLabels: an unmatched filter looks up nothing rather than everyt
   assert.deepEqual(stockLookupLabels(wattages, '200W'), []);
 });
 
-test('parseBudgetMs: keeps the default unless given a workable budget', () => {
-  assert.equal(parseBudgetMs(undefined), 50000);
-  assert.equal(parseBudgetMs('abc'), 50000);
-  // Under ~10s not even the page load finishes.
-  assert.equal(parseBudgetMs('500'), 50000);
-  assert.equal(parseBudgetMs('240000'), 240000);
-});
-
 test('requireLogin: throws the login prompt error when signed out', async () => {
   await requireLogin(async () => true);
   await assert.rejects(() => requireLogin(async () => false), ShopeeAuthRequiredError);
@@ -1479,13 +1478,18 @@ test('matchCartLine: by item, by item and variant, and never a guess between var
 
 // ─── idle browser close ──────────────────────────────────────────────────────
 
-test('idleMsFrom: five minutes by default, 0 turns it off', () => {
-  assert.equal(idleMsFrom(undefined), 300000);
-  assert.equal(idleMsFrom(''), 300000);
-  assert.equal(idleMsFrom('soon'), 300000);
-  assert.equal(idleMsFrom('-5'), 300000);
-  assert.equal(idleMsFrom('0'), 0);
-  assert.equal(idleMsFrom('60000'), 60000);
+test('envMs: a duration setting falls back unless it is a usable number', () => {
+  assert.equal(envMs(undefined, 300000), 300000);
+  assert.equal(envMs('', 300000), 300000);
+  assert.equal(envMs('soon', 300000), 300000);
+  assert.equal(envMs('-5', 300000), 300000);
+  assert.equal(envMs('0', 300000), 0, '0 is a real setting: it turns the feature off');
+  assert.equal(envMs(' 60000 ', 300000), 60000);
+  // A stock budget under ~10s cannot even finish the page load.
+  assert.equal(envMs('500', 50000, 10000), 50000);
+  assert.equal(envMs('240000', 50000, 10000), 240000);
+  // setTimeout fires at once for a longer delay.
+  assert.equal(envMs('99999999999', 1), 2 ** 31 - 1);
 });
 
 test('idleTimer: fires once the last call has been settled for the idle period', async () => {
@@ -1618,13 +1622,6 @@ test('quitting waits for the browser to finish closing', { timeout: 15000 }, asy
 });
 
 // ─── backing off ─────────────────────────────────────────────────────────────
-
-test('cooldownMsFrom: three minutes by default, 0 disables', () => {
-  assert.equal(cooldownMsFrom(undefined), 180000);
-  assert.equal(cooldownMsFrom('never'), 180000);
-  assert.equal(cooldownMsFrom('0'), 0);
-  assert.equal(cooldownMsFrom('600000'), 600000);
-});
 
 test('an anti-bot rejection pauses every later call until the cooldown ends', async () => {
   mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
@@ -2158,6 +2155,18 @@ test('a failure is blamed on a busy profile only when the browser could not star
       ),
     /Timeout/,
   );
+});
+
+test('waitForCollected: waits for a response while ticking, and checks at once with no time to wait', async () => {
+  const got: CollectedResponse[] = [];
+  const arrives = setTimeout(() => got.push({ url: 'u', postData: '', json: 1 }), 40);
+  let ticks = 0;
+  const tick = async (): Promise<void> => void ticks++;
+  assert.equal(await waitForCollected(got, (c) => c.length > 0, 2000, tick), true);
+  assert.ok(ticks >= 1);
+  clearTimeout(arrives);
+  assert.equal(await waitForCollected([], (c) => c.length > 0, 0), false);
+  assert.equal(await waitForCollected(got, (c) => c.length > 0, 0), true);
 });
 
 test('pollUntil: resolves on success, times out, and stops on abort', async () => {

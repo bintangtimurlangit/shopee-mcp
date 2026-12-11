@@ -1,10 +1,9 @@
 // Lightweight in-memory TTL cache.
 // Prevents re-issuing identical Shopee queries in a short window.
 
-const DEFAULT_TTL_MS = 30000;
-// A non-numeric CACHE_TTL_MS would make every expiry NaN, i.e. never expire.
-const envTtl = Number(process.env.CACHE_TTL_MS);
-const TTL_MS = Number.isFinite(envTtl) && envTtl >= 0 ? envTtl : DEFAULT_TTL_MS;
+import { envMs } from './env.js';
+
+const TTL_MS = envMs(process.env.CACHE_TTL_MS, 30000);
 
 const store = new Map<string, { value: unknown; expiresAt: number }>();
 

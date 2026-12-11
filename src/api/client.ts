@@ -6,6 +6,7 @@ import {
   BASE_URL,
 } from '../browser/session.js';
 import type { CaptureOptions, CollectOptions, CollectedResponse } from '../browser/session.js';
+import { envMs } from '../utils/env.js';
 
 type CaptureFn = (pageUrl: string, opts: CaptureOptions) => Promise<unknown>;
 type LoginCheckFn = () => Promise<boolean>;
@@ -34,17 +35,12 @@ export class ShopeeAuthRequiredError extends ShopeeAPIError {
 // against the same account and IP. So stop calling for a while instead of
 // letting a client retry its way into a longer block.
 
-const COOLDOWN_MS = cooldownMsFrom(process.env.SHOPEE_ANTIBOT_COOLDOWN_MS);
+// Three minutes unless SHOPEE_ANTIBOT_COOLDOWN_MS says otherwise; 0 disables the pause.
+const COOLDOWN_MS = envMs(process.env.SHOPEE_ANTIBOT_COOLDOWN_MS, 3 * 60 * 1000);
 // A silently dropped request looks like a timeout; this many in a row is a block.
 const TIMEOUTS_BEFORE_COOLDOWN = 3;
 let cooldownUntil = 0;
 let timeoutsInARow = 0;
-
-/** SHOPEE_ANTIBOT_COOLDOWN_MS: unset or invalid means 3 minutes, 0 disables the pause. */
-export function cooldownMsFrom(raw: string | undefined): number {
-  const ms = raw?.trim() ? Number(raw) : NaN;
-  return Number.isFinite(ms) && ms >= 0 ? ms : 3 * 60 * 1000;
-}
 
 function startCooldown(): void {
   timeoutsInARow = 0;
