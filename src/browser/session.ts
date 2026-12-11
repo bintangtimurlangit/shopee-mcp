@@ -99,14 +99,13 @@ async function createContext(headless: boolean): Promise<BrowserContext> {
     `Launching CloakBrowser (headless=${headless}, locale=${LOCALE}, tz=${TIMEZONE}) ` +
       `with profile: ${PROFILE_DIR}`,
   );
-  // No viewport: CloakBrowser 0.8 rejects one (the page follows the real,
-  // maximized window, since an emulated size is itself a bot tell).
   return launchPersistentContext({
     userDataDir: PROFILE_DIR,
     headless,
     userAgent: USER_AGENT,
     locale: LOCALE,
     timezone: TIMEZONE,
+    viewport: { width: 1366, height: 768 },
     humanize: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
   });
@@ -123,7 +122,7 @@ export async function getContext(headless?: boolean): Promise<BrowserContext> {
   if (headless !== undefined) pinned = true;
   await closing;
   if (!contextPromise) {
-    // Forget a failed launch (profile locked by `npm run login`, no licence key)
+    // Forget a failed launch (profile locked by a terminal login, binary download failed)
     // and a closed window, so the next call relaunches instead of replaying the
     // same error until the server restarts.
     const launch = createContext(headless ?? HEADLESS).then(
