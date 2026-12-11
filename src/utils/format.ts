@@ -25,6 +25,10 @@ const CURRENCY_FORMATS: Record<string, CurrencyFormat> = {
   BRL: { symbol: 'R$', locale: 'pt-BR', decimals: 2 },
 };
 
+/** A raw Shopee price in whole currency units; null where Shopee sends -1 or nothing. */
+export const amount = (raw: number | null | undefined): number | null =>
+  typeof raw === 'number' && raw >= 0 ? raw / 100000 : null;
+
 /** Render a raw Shopee price (real amount × 100000) for display. */
 export function formatPrice(raw: number, currency = 'IDR'): string {
   const amount = raw / 100000;

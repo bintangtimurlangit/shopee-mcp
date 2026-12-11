@@ -1,11 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
-import { formatCount, formatPrice, formatPriceRange, truncate } from '../utils/format.js';
+import { amount, formatCount, formatPrice, formatPriceRange, truncate } from '../utils/format.js';
 import { shopBadges } from './shop.js';
 import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
+import type { ProductIds } from './shared.js';
 import type {
   PdpResponse,
   PdpPriceValue,
@@ -103,6 +105,150 @@ export function sellerLines(shop: PdpShop | null | undefined): string[] {
   ].filter(Boolean);
 }
 
+/** get_product_detail's structured output. Money is in whole currency units. */
+export const productShape = {
+  shopId: z.string(),
+  itemId: z.string(),
+  url: z.string(),
+  title: z.string(),
+  currency: z.string().describe('ISO code, e.g. IDR'),
+  price: z.number().describe('Current price before any voucher; the lowest when variants differ'),
+  priceMax: z.number().nullable().describe('Highest variant price, when variants differ'),
+  priceBeforeDiscount: z.number().nullable(),
+  discountPercent: z.number().nullable(),
+  priceWithVoucher: z.number().nullable().describe('Price with the shop voucher Shopee advertises'),
+  voucherCode: z.string().nullable(),
+  rating: z.number().nullable().describe('Average stars, 0-5'),
+  ratingCount: z.number().nullable(),
+  sold: z.string().nullable().describe('Units sold as Shopee displays it, e.g. "1,2rb"'),
+  stock: z.number().nullable(),
+  brand: z.string().nullable(),
+  condition: z.enum(['new', 'used', 'unknown']),
+  categories: z.array(z.string()),
+  variantCount: z.number(),
+  shopName: z.string().nullable(),
+  shopRating: z.number().nullable(),
+  shopeeMall: z.boolean(),
+  shipsFrom: z.string().nullable(),
+  shippingFee: z.number().nullable().describe('Lowest shipping fee to the saved address'),
+  freeShipping: z.boolean(),
+};
+export type ProductSummary = z.infer<z.ZodObject<typeof productShape>>;
+
+/** The facts of a listing, normalised: what the text is rendered from and compare_products reads. */
+export function summarizeProduct(data: NonNullable<PdpResponse['data']>): ProductSummary {
+  const { item, product_price: pp, product_review: review, shop_detailed: shop } = data;
+  const voucher = voucherPrice(pp);
+  // Same rule as formatPriceRange: a range is two distinct, real bounds.
+  const { single_value, range_min, range_max } = pp.price;
+  const ranged = !voucher && range_min >= 0 && range_max > range_min;
+  const price = amount(ranged ? range_min : (voucher?.price ?? single_value)) ?? 0;
+  const before = amount(pp.price_before_discount?.single_value);
+  const fee = data.product_shipping?.shipping_fee_info?.price;
+  return {
+    shopId: String(item.shop_id),
+    itemId: String(item.item_id),
+    url: `${BASE_URL}/product/${item.shop_id}/${item.item_id}`,
+    title: item.title,
+    // Shopee omits the currency on some regions' responses; fall back to the
+    // one implied by SHOPEE_DOMAIN rather than assuming Indonesia.
+    currency: item.currency || CURRENCY,
+    price,
+    priceMax: ranged ? amount(range_max) : null,
+    priceBeforeDiscount: before !== null && before > price ? before : null,
+    discountPercent:
+      before !== null && before > price ? Math.round((1 - price / before) * 100) : null,
+    priceWithVoucher: amount(voucher?.withVoucher),
+    voucherCode: voucher?.code ?? null,
+    rating: item.item_rating?.rating_star || null,
+    ratingCount: review?.total_rating_count ?? review?.cmt_count ?? null,
+    sold:
+      review?.sold_count_display ??
+      review?.historical_sold_display ??
+      review?.global_sold_display ??
+      null,
+    stock: item.stock ?? item.normal_stock ?? null,
+    brand: item.brand || null,
+    condition: item.condition === 1 ? 'new' : item.condition ? 'used' : 'unknown',
+    categories: (item.categories ?? []).map((c) => c.display_name),
+    variantCount: optionTiers(item).length ? (item.models?.length ?? 0) : 0,
+    shopName: shop?.name ?? null,
+    shopRating: shop?.rating_star || null,
+    shopeeMall: Boolean(shop?.is_official_shop ?? item.is_official_shop),
+    shipsFrom: data.product_shipping?.shipping_fee_info?.ship_from_location ?? null,
+    shippingFee: fee ? (amount(fee.single_value) ?? amount(fee.range_min)) : null,
+    freeShipping: Boolean(item.is_free_shipping),
+  };
+}
+
+const CONDITION_LABEL = { new: 'New', used: 'Used', unknown: 'Unknown' } as const;
+
+export function formatProduct(data: NonNullable<PdpResponse['data']>, p: ProductSummary): string {
+  const { item } = data;
+  const money = (n: number): string => formatPrice(n * 100000, p.currency);
+  const price = p.priceMax === null ? money(p.price) : `${money(p.price)} – ${money(p.priceMax)}`;
+  const lines: string[] = [
+    `📦 **${p.title}**`,
+    '',
+    `💰 **Price:** ${price}` +
+      (p.priceBeforeDiscount !== null
+        ? ` ~~${money(p.priceBeforeDiscount)}~~ (-${p.discountPercent}%)`
+        : ''),
+    p.priceWithVoucher !== null
+      ? `🎟 **With shop voucher:** ${money(p.priceWithVoucher)}` +
+        (p.voucherCode ? ` (code \`${p.voucherCode}\`)` : '')
+      : '',
+    '',
+    `📊 **Stats:**`,
+    `  ⭐ Rating: ${p.rating ? p.rating.toFixed(2) : 'N/A'}${p.ratingCount ? ` (${formatCount(p.ratingCount)} reviews)` : ''}`,
+    p.sold ? `  ✅ Sold: ${p.sold}` : '',
+    '',
+    `📋 **Details:**`,
+    p.brand ? `  🏷 Brand: ${p.brand}` : '',
+    `  🆕 Condition: ${CONDITION_LABEL[p.condition]}`,
+    p.categories.length ? `  🗂 Category: ${p.categories.join(' › ')}` : '',
+    p.stock !== null ? `  📦 Stock: ${formatCount(p.stock)}` : '',
+    p.freeShipping ? `  🚚 Free shipping` : '',
+    `  📍 Location: ${item.shop_location || 'N/A'}`,
+    `  🆔 Item ID: \`${p.itemId}\` | Shop ID: \`${p.shopId}\``,
+  ].filter((l) => l !== '');
+
+  const specs = specLines(data.product_attributes?.attrs);
+  if (specs.length) lines.push('', '🧾 **Specs:**', ...specs);
+  const shipping = shippingLines(data.product_shipping, p.currency);
+  if (shipping.length) lines.push('', '🚚 **Shipping:**', ...shipping);
+  const seller = sellerLines(data.shop_detailed);
+  if (seller.length) lines.push('', '🏪 **Seller:**', ...seller);
+  if (item.models && item.models.length > 1) {
+    lines.push(
+      '',
+      `🎚 ${item.models.length} variants — use get_product_variants for per-variant prices.`,
+    );
+  }
+  if (item.description) {
+    lines.push(
+      '',
+      '📝 **Description:**',
+      truncate(item.description.replace(/\n+/g, ' ').trim(), 400),
+    );
+  }
+  lines.push('', `🔗 ${p.url}`);
+  return lines.join('\n');
+}
+
+/** Load one listing: its rendered text and its facts. Cached like every read. */
+export function fetchProduct({ shopId, itemId }: ProductIds) {
+  return cached(['product', shopId, itemId], async () => {
+    const pageUrl = shopeeUrl(`/product/${shopId}/${itemId}`);
+    const { data } = await shopeeCapture<PdpResponse>(pageUrl, 'pdp/get_pc');
+    if (!data?.item || !data.product_price) {
+      throw new ToolError('Could not read product data. Check the shopId/itemId or URL.');
+    }
+    const summary = summarizeProduct(data);
+    return { text: formatProduct(data, summary), data: summary };
+  });
+}
+
 export function registerProductTools(server: McpServer): void {
   tool(
     server,
@@ -113,90 +259,9 @@ export function registerProductTools(server: McpServer): void {
         'shipping (origin, fee, free-shipping threshold, delivery estimate), seller summary, and description. ' +
         'Provide the numeric shopId + itemId (from search_products), or a full product URL.',
       inputSchema: productArgs,
+      outputSchema: productShape,
       annotations: READ_ONLY,
     },
-    async (args) => {
-      const { shopId, itemId } = requireProductIds(args);
-      return cached(['product', shopId, itemId], async () => {
-        const pageUrl = shopeeUrl(`/product/${shopId}/${itemId}`);
-        const data = await shopeeCapture<PdpResponse>(pageUrl, 'pdp/get_pc');
-
-        const item = data.data?.item;
-        const pp = data.data?.product_price;
-        if (!item || !pp) {
-          throw new ToolError('Could not read product data. Check the shopId/itemId or URL.');
-        }
-
-        // Shopee omits the currency on some regions' responses; fall back to the
-        // one implied by SHOPEE_DOMAIN rather than assuming Indonesia.
-        const currency = item.currency || CURRENCY;
-        const voucher = voucherPrice(pp);
-        const amount = voucher?.price ?? pp.price.single_value;
-        const price = voucher ? formatPrice(amount, currency) : priceText(pp.price, currency);
-        const before =
-          pp.price_before_discount && pp.price_before_discount.single_value > amount
-            ? pp.price_before_discount
-            : undefined;
-        const discountPct = before ? Math.round((1 - amount / before.single_value) * 100) : 0;
-
-        const review = data.data?.product_review;
-        const conditionLabel = item.condition === 1 ? 'New' : item.condition ? 'Used' : 'Unknown';
-        const rating = item.item_rating?.rating_star;
-        const ratingCount = review?.total_rating_count ?? review?.cmt_count ?? 0;
-        const soldText =
-          review?.sold_count_display ??
-          review?.historical_sold_display ??
-          review?.global_sold_display;
-        const breadcrumb = (item.categories ?? []).map((c) => c.display_name).join(' › ');
-        const stock = item.stock ?? item.normal_stock ?? undefined;
-
-        const lines: string[] = [
-          `📦 **${item.title}**`,
-          '',
-          `💰 **Price:** ${price}${before ? ` ~~${priceText(before, currency)}~~ (-${discountPct}%)` : ''}`,
-          voucher
-            ? `🎟 **With shop voucher:** ${formatPrice(voucher.withVoucher, currency)}` +
-              (voucher.code ? ` (code \`${voucher.code}\`)` : '')
-            : '',
-
-          '',
-          `📊 **Stats:**`,
-          `  ⭐ Rating: ${rating ? rating.toFixed(2) : 'N/A'}${ratingCount ? ` (${formatCount(ratingCount)} reviews)` : ''}`,
-          soldText ? `  ✅ Sold: ${soldText}` : '',
-          '',
-          `📋 **Details:**`,
-          item.brand ? `  🏷 Brand: ${item.brand}` : '',
-          `  🆕 Condition: ${conditionLabel}`,
-          breadcrumb ? `  🗂 Category: ${breadcrumb}` : '',
-          stock !== undefined && stock !== null ? `  📦 Stock: ${formatCount(stock)}` : '',
-          item.is_free_shipping ? `  🚚 Free shipping` : '',
-          `  📍 Location: ${item.shop_location || 'N/A'}`,
-          `  🆔 Item ID: \`${item.item_id}\` | Shop ID: \`${item.shop_id}\``,
-        ].filter((l) => l !== '');
-
-        const specs = specLines(data.data?.product_attributes?.attrs);
-        if (specs.length) lines.push('', '🧾 **Specs:**', ...specs);
-        const shipping = shippingLines(data.data?.product_shipping, currency);
-        if (shipping.length) lines.push('', '🚚 **Shipping:**', ...shipping);
-        const seller = sellerLines(data.data?.shop_detailed);
-        if (seller.length) lines.push('', '🏪 **Seller:**', ...seller);
-        if (item.models && item.models.length > 1) {
-          lines.push(
-            '',
-            `🎚 ${item.models.length} variants — use get_product_variants for per-variant prices.`,
-          );
-        }
-
-        if (item.description) {
-          lines.push(
-            '',
-            '📝 **Description:**',
-            truncate(item.description.replace(/\n+/g, ' ').trim(), 400),
-          );
-        }
-        lines.push('', `🔗 ${BASE_URL}/product/${item.shop_id}/${item.item_id}`);
-        return lines.join('\n');
-      });
-    },
+    (args) => fetchProduct(requireProductIds(args)),
   );
 }

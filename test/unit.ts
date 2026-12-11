@@ -8,7 +8,12 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { flattenSearchItems, formatResultList } from '../src/tools/search.js';
+import {
+  flattenSearchItems,
+  formatResultList,
+  resultData,
+  searchShape,
+} from '../src/tools/search.js';
 import { formatPrice, formatCount, formatDateTime } from '../src/utils/format.js';
 import {
   priceText,
@@ -16,7 +21,15 @@ import {
   shippingLines,
   sellerLines,
   voucherPrice,
+  summarizeProduct,
+  formatProduct,
+  productShape,
 } from '../src/tools/product.js';
+import { tool } from '../src/tools/shared.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { z } from 'zod';
 import { buildSearchPath } from '../src/tools/search.js';
 import { parseProductUrl, requireProductIds } from '../src/tools/shared.js';
 import { ToolError, withErrorHandling } from '../src/utils/errors.js';
@@ -61,7 +74,14 @@ import { cached } from '../src/utils/cache.js';
 import { regionFor, clickButton, exactly } from '../src/browser/session.js';
 import { idleMsFrom, idleTimer } from '../src/browser/idle.js';
 import type { Page } from 'playwright-core';
-import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/api/types.js';
+import type {
+  SearchItem,
+  ItemBasic,
+  PdpModel,
+  PdpItem,
+  PdpResponse,
+  Rating,
+} from '../src/api/types.js';
 
 function fakeItemBasic(overrides: Partial<ItemBasic> = {}): ItemBasic {
   return {
@@ -1560,4 +1580,148 @@ test('search cards: a voucher price is shown beside the price everyone pays', ()
   });
   assert.match(text, /💰 Rp304\.920 \| 🎟 Rp295\.772 with shop voucher/);
   assert.equal(text.match(/with shop voucher/g)?.length, 1);
+});
+
+// ─── structured output ───────────────────────────────────────────────────────
+
+const mousePdp = {
+  item: {
+    item_id: 47060432055,
+    shop_id: 78730497,
+    title: 'Mouse Wireless',
+    currency: 'IDR',
+    brand: 'ProtoArc',
+    condition: 1,
+    item_rating: { rating_star: 4.87, rating_count: [] },
+    categories: [{ display_name: 'Komputer' }, { display_name: 'Mouse' }],
+    stock: 120,
+    shop_location: 'KOTA JAKARTA PUSAT',
+  },
+  product_price: {
+    price: { single_value: 29577200000, range_min: -1, range_max: -1 },
+    price_before_discount: { single_value: 48800000000, range_min: -1, range_max: -1 },
+    final_price_info: {
+      final_price_vouchers: {
+        shop_voucher: { voucher_code: 'SVC-1', voucher_discount: 914800000 },
+      },
+    },
+  },
+  product_review: { total_rating_count: 1234, sold_count_display: '1,2rb' },
+  product_shipping: {
+    shipping_fee_info: {
+      ship_from_location: 'Jakarta',
+      price: { single_value: -1, range_min: 900000000, range_max: 1900000000 },
+    },
+  },
+  shop_detailed: {
+    shopid: 78730497,
+    name: 'ProtoArc Official',
+    rating_star: 4.9,
+    is_official_shop: true,
+  },
+} as unknown as NonNullable<PdpResponse['data']>;
+
+test('summarizeProduct: prices in whole units, with the voucher kept apart', () => {
+  const p = summarizeProduct(mousePdp);
+  assert.deepEqual(z.object(productShape).parse(p), p, 'matches the advertised output schema');
+  assert.equal(p.price, 304920);
+  assert.equal(p.priceWithVoucher, 295772);
+  assert.equal(p.priceBeforeDiscount, 488000);
+  assert.equal(p.discountPercent, 38);
+  assert.equal(p.priceMax, null);
+  assert.deepEqual(
+    [
+      p.rating,
+      p.ratingCount,
+      p.sold,
+      p.stock,
+      p.condition,
+      p.shopName,
+      p.shopeeMall,
+      p.shippingFee,
+    ],
+    [4.87, 1234, '1,2rb', 120, 'new', 'ProtoArc Official', true, 9000],
+  );
+  assert.equal(p.url.endsWith('/product/78730497/47060432055'), true);
+});
+
+test('summarizeProduct: a variant price range, and blanks as null', () => {
+  const p = summarizeProduct({
+    item: { item_id: 1, shop_id: 2, title: 'T' },
+    product_price: { price: { single_value: -1, range_min: 1000000000, range_max: 2500000000 } },
+  } as NonNullable<PdpResponse['data']>);
+  assert.deepEqual([p.price, p.priceMax], [10000, 25000]);
+  assert.deepEqual(
+    [p.priceBeforeDiscount, p.discountPercent, p.priceWithVoucher, p.rating, p.stock, p.shopName],
+    [null, null, null, null, null, null],
+  );
+  assert.equal(p.condition, 'unknown');
+});
+
+test('formatProduct: renders the summary', () => {
+  const text = formatProduct(mousePdp, summarizeProduct(mousePdp));
+  assert.match(text, /💰 \*\*Price:\*\* Rp304\.920 ~~Rp488\.000~~ \(-38%\)/);
+  assert.match(text, /🎟 \*\*With shop voucher:\*\* Rp295\.772 \(code `SVC-1`\)/);
+  assert.match(text, /⭐ Rating: 4\.87 \(1\.234 reviews\)/);
+  assert.match(text, /🗂 Category: Komputer › Mouse/);
+  assert.match(text, /💸 Shipping fee: Rp9\.000 – Rp19\.000/);
+});
+
+test('a tool with an output schema returns its data as structuredContent beside the text', async () => {
+  const server = new McpServer({ name: 't', version: '0' });
+  const config = {
+    description: 'd',
+    inputSchema: { fail: z.boolean() },
+    outputSchema: { n: z.number() },
+    annotations: {},
+  };
+  tool(server, 'count', config, async ({ fail }) => {
+    if (fail) throw new Error('nope');
+    return { text: 'three', data: { n: 3 } };
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'c', version: '0' });
+  await Promise.all([server.connect(a), client.connect(b)]);
+
+  const ok = await client.callTool({ name: 'count', arguments: { fail: false } });
+  assert.deepEqual(ok.structuredContent, { n: 3 });
+  assert.deepEqual(ok.content, [{ type: 'text', text: 'three' }]);
+
+  const failed = await client.callTool({ name: 'count', arguments: { fail: true } });
+  assert.equal(failed.isError, true);
+  assert.deepEqual(failed.content, [{ type: 'text', text: '❌ Error: nope' }]);
+});
+
+test('resultData: whole-unit prices, matching the advertised output schema', () => {
+  const legacy = resultData({
+    itemid: 1,
+    shopid: 2,
+    name: 'Laptop',
+    price: 1500000000000,
+    priceMin: 1500000000000,
+    priceMax: 1800000000000,
+    priceBeforeDiscount: 2000000000000,
+    currency: 'IDR',
+    ratingStar: 4.8,
+    sold: 321,
+    shopLocation: 'Jakarta',
+  });
+  assert.deepEqual(z.object(searchShape).shape.results.element.parse(legacy), legacy);
+  assert.deepEqual(
+    [legacy.price, legacy.priceMax, legacy.priceBeforeDiscount, legacy.sold, legacy.itemId],
+    [15000000, 18000000, 20000000, '321', '1'],
+  );
+
+  const card = resultData({
+    itemid: 3,
+    shopid: 4,
+    name: 'Mouse',
+    price: 30492000000,
+    priceWithVoucher: 29577200000,
+    soldText: '10RB+ terjual',
+  });
+  assert.deepEqual(
+    [card.price, card.priceMax, card.priceWithVoucher, card.rating, card.sold, card.location],
+    [304920, null, 295772, null, '10RB+ terjual', null],
+  );
 });

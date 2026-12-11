@@ -26,13 +26,23 @@ function errorText(err: unknown): string {
   return '❌ Unknown error occurred';
 }
 
+/** What a tool with an output schema returns: the text, and the same facts as data. */
+export interface ToolOutput {
+  text: string;
+  data: Record<string, unknown>;
+}
+
 /**
- * Run a tool handler and wrap its text as an MCP result. A throw becomes an
+ * Run a tool handler and wrap its output as an MCP result. A throw becomes an
  * `isError` result rather than a protocol error, so the model reads the reason.
  */
-export async function withErrorHandling(fn: () => Promise<string>): Promise<CallToolResult> {
+export async function withErrorHandling(
+  fn: () => Promise<string | ToolOutput>,
+): Promise<CallToolResult> {
   try {
-    return { content: [{ type: 'text', text: await fn() }] };
+    const out = await fn();
+    if (typeof out === 'string') return { content: [{ type: 'text', text: out }] };
+    return { content: [{ type: 'text', text: out.text }], structuredContent: out.data };
   } catch (err) {
     return { content: [{ type: 'text', text: errorText(err) }], isError: true };
   }

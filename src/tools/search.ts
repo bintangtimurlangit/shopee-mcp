@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { formatCount, formatPrice, formatPriceRange } from '../utils/format.js';
+import { amount, formatCount, formatPrice, formatPriceRange } from '../utils/format.js';
 import { READ_ONLY, limitArg, tool } from './shared.js';
 import type { SearchItemsResponse, SearchItem, ItemBasic, SearchResult } from '../api/types.js';
 
@@ -97,6 +97,52 @@ export function flattenSearchItems(items: SearchItem[] | null | undefined): Sear
 
     return [];
   });
+}
+
+/** search_products' structured output. Money is in whole currency units. */
+export const searchShape = {
+  totalCount: z.number(),
+  page: z.number(),
+  hasMore: z.boolean(),
+  results: z.array(
+    z.object({
+      shopId: z.string(),
+      itemId: z.string(),
+      url: z.string(),
+      name: z.string(),
+      currency: z.string(),
+      price: z
+        .number()
+        .describe('Current price before any voucher; the lowest when variants differ'),
+      priceMax: z.number().nullable(),
+      priceBeforeDiscount: z.number().nullable(),
+      priceWithVoucher: z.number().nullable(),
+      rating: z.number().nullable(),
+      sold: z.string().nullable().describe('Units sold, as a count or as Shopee displays it'),
+      location: z.string().nullable(),
+    }),
+  ),
+};
+
+/** One result as data: the same facts formatResultList renders. */
+export function resultData(r: SearchResult): z.infer<(typeof searchShape)['results']>[number] {
+  const price = amount(r.priceMin) || amount(r.price) || 0;
+  const priceMax = amount(r.priceMax);
+  const before = amount(r.priceBeforeDiscount);
+  return {
+    shopId: String(r.shopid),
+    itemId: String(r.itemid),
+    url: `${BASE_URL}/product/${r.shopid}/${r.itemid}`,
+    name: r.name,
+    currency: r.currency || CURRENCY,
+    price,
+    priceMax: priceMax !== null && priceMax > price ? priceMax : null,
+    priceBeforeDiscount: before !== null && before > price ? before : null,
+    priceWithVoucher: amount(r.priceWithVoucher),
+    rating: r.ratingStar || null,
+    sold: r.soldText ?? (r.sold ? String(r.sold) : null),
+    location: r.shopLocation || null,
+  };
 }
 
 export interface ResultListOptions {
@@ -245,6 +291,7 @@ export function registerSearchTools(server: McpServer): void {
           .optional()
           .describe('Only products from Shopee Mall (official) shops'),
       },
+      outputSchema: searchShape,
       annotations: READ_ONLY,
     },
     ({ query, page, limit, sort, ...filters }) =>
@@ -253,20 +300,28 @@ export function registerSearchTools(server: McpServer): void {
         const data = await shopeeCapture<SearchItemsResponse>(searchUrl, 'search/search_items');
 
         const items = flattenSearchItems(data.items);
-        if (items.length === 0) {
-          const filtered = Object.values(filters).some((v) => v !== undefined);
-          return (
-            `No products found for "${query}"` +
-            (filtered ? ' with these filters. Try loosening them.' : '. Try a different keyword.')
-          );
-        }
-        return formatResultList(items, {
-          title: `🛒 Search Results for "${query}"`,
-          page,
-          limit,
-          totalCount: data.total_count ?? 0,
-          nomore: data.nomore,
-        });
+        const totalCount = data.total_count ?? 0;
+        const filtered = Object.values(filters).some((v) => v !== undefined);
+        return {
+          text: items.length
+            ? formatResultList(items, {
+                title: `🛒 Search Results for "${query}"`,
+                page,
+                limit,
+                totalCount,
+                nomore: data.nomore,
+              })
+            : `No products found for "${query}"` +
+              (filtered
+                ? ' with these filters. Try loosening them.'
+                : '. Try a different keyword.'),
+          data: {
+            totalCount,
+            page,
+            hasMore: !data.nomore,
+            results: items.slice(0, limit).map(resultData),
+          },
+        };
       }),
   );
 }

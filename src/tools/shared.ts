@@ -9,16 +9,24 @@ import { z } from 'zod';
 import { spaceWrites } from '../api/client.js';
 import { BASE_URL } from '../browser/session.js';
 import { ToolError, withErrorHandling } from '../utils/errors.js';
+import type { ToolOutput } from '../utils/errors.js';
 
 /**
- * Register a tool whose handler returns the text to show. Throw a ToolError (or
- * let any error escape) to report a failure; see withErrorHandling.
+ * Register a tool whose handler returns the text to show; one that declares an
+ * `outputSchema` returns `{ text, data }` instead, with `data` matching it.
+ * Throw a ToolError (or let any error escape) to report a failure; see
+ * withErrorHandling.
  */
 export function tool<S extends ZodRawShapeCompat>(
   server: McpServer,
   name: string,
-  config: { description: string; inputSchema: S; annotations: ToolAnnotations },
-  handler: (args: ShapeOutput<S>) => Promise<string>,
+  config: {
+    description: string;
+    inputSchema: S;
+    outputSchema?: ZodRawShapeCompat;
+    annotations: ToolAnnotations;
+  },
+  handler: (args: ShapeOutput<S>) => Promise<string | ToolOutput>,
 ): RegisteredTool {
   const writes = config.annotations.readOnlyHint === false;
   // The SDK has validated `args` against `inputSchema` by the time this runs.
