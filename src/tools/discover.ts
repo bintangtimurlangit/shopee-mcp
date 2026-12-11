@@ -301,7 +301,12 @@ async function recommendations(
         got,
         (c) => !!pdpFeed(c, kind, ids.itemId),
         45000,
-        () => page.mouse.wheel(0, 1500),
+        // Wheel events scroll whatever is under the pointer, so keep it over the page.
+        async () => {
+          await page.mouse.move(683, 400);
+          await page.mouse.wheel(0, 1200);
+          await page.waitForTimeout(1000);
+        },
       );
     },
   });
