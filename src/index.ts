@@ -14,6 +14,7 @@ import { registerReviewTools } from './tools/reviews.js';
 import { registerShopTools } from './tools/shop.js';
 import { registerFlashSaleTools } from './tools/flashsale.js';
 import { registerCartTools } from './tools/cart.js';
+import { registerCheckoutTools } from './tools/checkout.js';
 import { registerAccountTools } from './tools/account.js';
 import { registerActionTools } from './tools/actions.js';
 import { accountToolsSetting, initAccountMode, refreshAccountMode } from './account-mode.js';
@@ -53,6 +54,7 @@ async function main() {
   initAccountMode(server);
   registerAccountTools(server);
   registerCartTools(server);
+  registerCheckoutTools(server);
   registerActionTools(server);
 
   const transport = new StdioServerTransport();

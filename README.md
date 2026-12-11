@@ -65,17 +65,18 @@ When the saved session is **logged in**, the server also offers tools that work 
 
 **Act on your account** — these modify your Shopee account:
 
-| Tool                 | What it does                                                                |
-| -------------------- | --------------------------------------------------------------------------- |
-| `add_to_cart`        | Adds a product — the exact variant via `modelId` — in a quantity of 1-20.   |
-| `update_cart_item`   | Changes a cart line's quantity, or removes it with `quantity: 0`.           |
-| `like_product`       | Likes or unlikes a product.                                                 |
-| `follow_shop`        | Follows or unfollows a shop.                                                |
-| `claim_shop_voucher` | Claims one of a shop's vouchers into your wallet (a claim can't be undone). |
+| Tool                 | What it does                                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add_to_cart`        | Adds a product — the exact variant via `modelId` — in a quantity of 1-20.                                                                                                                   |
+| `update_cart_item`   | Changes a cart line's quantity, or removes it with `quantity: 0`.                                                                                                                           |
+| `preview_checkout`   | Prices chosen cart lines on Shopee's checkout page (subtotal, shipping per shop, service fee, damage protection, vouchers, coins, total) without ordering, then puts the cart's ticks back. |
+| `like_product`       | Likes or unlikes a product.                                                                                                                                                                 |
+| `follow_shop`        | Follows or unfollows a shop.                                                                                                                                                                |
+| `claim_shop_voucher` | Claims one of a shop's vouchers into your wallet (a claim can't be undone).                                                                                                                 |
 
 How they stay safe:
 
-- **Nothing checks out, pays, or touches addresses, payment methods, passwords, or chat.** Order detail omits your address and phone number.
+- **Nothing places an order, pays, or touches addresses, payment methods, passwords, or chat.** Order detail omits your address and phone number. `preview_checkout` opens the checkout page only to read its figures, clicks nothing there, and reports no address, name, phone or payment method.
 - Every action clicks **Shopee's own button** on the real page (never a hand-crafted request), then reports only what Shopee's response confirmed.
 - They check the current state first — liking a liked product, or claiming a claimed voucher, changes nothing.
 - They refuse rather than guess: a multi-variant listing needs an explicit `modelId`, `add_to_cart` verifies the quantity box shows exactly what you asked for and never falls back to "Buy Now", and `claim_shop_voucher` only clicks when the page's voucher buttons line up with the shop's voucher list.

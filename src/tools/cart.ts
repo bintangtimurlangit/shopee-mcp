@@ -30,7 +30,7 @@ import type { PdpItem, PdpModel, PdpResponse } from '../api/types.js';
 
 // ─── get_cart ────────────────────────────────────────────────────────────────
 
-interface CartItem {
+export interface CartItem {
   itemid: number;
   shopid: number;
   modelid?: number;
@@ -41,14 +41,16 @@ interface CartItem {
   quantity: number;
   item_stock?: number | null;
   currency?: string;
+  /** Whether the line's checkbox is ticked, i.e. it would go to checkout. */
+  checkout?: boolean;
 }
 
-interface CartBlock {
+export interface CartBlock {
   shops?: Array<{ shopname?: string; shopid: number }> | null;
   items?: CartItem[] | null;
 }
 
-interface CartResponse {
+export interface CartResponse {
   error?: number;
   error_msg?: string;
   data?: { cart_blocks?: CartBlock[] | null };
