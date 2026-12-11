@@ -38,7 +38,7 @@ import {
   refreshAccountMode,
 } from '../src/account-mode.js';
 import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { buildVariantRows } from '../src/tools/variants.js';
+import { buildVariantRows, stockLookupLabels } from '../src/tools/variants.js';
 import { shopeeCapture, requireLogin, ShopeeAuthRequiredError } from '../src/api/client.js';
 import { cache } from '../src/utils/cache.js';
 import { regionFor } from '../src/browser/session.js';
@@ -836,6 +836,52 @@ test('modelOptionLabels: null when the indexes don’t line up with the tiers', 
 test('modelOptionLabels: a listing without variants needs no clicks', () => {
   const item = { item_id: 1, shop_id: 1, title: 't' } as PdpItem;
   assert.deepEqual(modelOptionLabels(item, { model_id: 1, name: '', price: 1 }), []);
+});
+
+// Issue #57: single-SKU listings on shopee.com.my carry a placeholder tier.
+const placeholderItem = {
+  item_id: 1,
+  shop_id: 1,
+  title: 't',
+  tier_variations: [{ name: '', options: [''] }],
+} as PdpItem;
+
+test('modelOptionLabels: a placeholder tier with an empty option needs no clicks (#57)', () => {
+  const model = { model_id: 9, name: '', price: 1, extinfo: { tier_index: [0] } } as PdpModel;
+  assert.deepEqual(modelOptionLabels(placeholderItem, model), []);
+});
+
+test('modelOptionLabels: a placeholder tier beside a real one is skipped by position', () => {
+  const item = {
+    ...placeholderItem,
+    tier_variations: [
+      { name: '', options: [''] },
+      { name: 'Ukuran', options: ['M', 'L'] },
+    ],
+  } as PdpItem;
+  const model = { model_id: 9, name: 'L', price: 1, extinfo: { tier_index: [0, 1] } } as PdpModel;
+  assert.deepEqual(modelOptionLabels(item, model), ['L']);
+});
+
+test('stockLookupLabels: only a single real axis has options worth clicking', () => {
+  assert.deepEqual(stockLookupLabels(placeholderItem), []);
+  assert.deepEqual(
+    stockLookupLabels({
+      ...placeholderItem,
+      tier_variations: [{ name: 'Warna', options: ['Merah', 'Biru'] }],
+    } as PdpItem),
+    ['Merah', 'Biru'],
+  );
+  assert.deepEqual(
+    stockLookupLabels({
+      ...placeholderItem,
+      tier_variations: [
+        { name: 'Warna', options: ['Merah', 'Biru'] },
+        { name: 'Ukuran', options: ['M', 'L'] },
+      ],
+    } as PdpItem),
+    [],
+  );
 });
 
 test('requireLogin: throws the login prompt error when signed out', async () => {

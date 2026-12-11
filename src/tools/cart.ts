@@ -17,7 +17,7 @@ import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { withErrorHandling } from '../utils/errors.js';
 import { formatPrice } from '../utils/price.js';
-import { resolveProductIds } from './product.js';
+import { optionTiers, resolveProductIds } from './product.js';
 import type { PdpItem, PdpModel, PdpResponse } from '../api/types.js';
 
 // ─── get_cart ────────────────────────────────────────────────────────────────
@@ -82,12 +82,14 @@ export function formatCart(blocks: CartBlock[], fallbackCurrency: string): strin
 
 /** The option labels (one per tier) that select `model` on the product page. */
 export function modelOptionLabels(item: PdpItem, model: PdpModel): string[] | null {
+  const real = optionTiers(item);
+  if (real.length === 0) return [];
+  // tier_index is positional over every tier, placeholders included.
   const tiers = item.tier_variations ?? [];
   const indexes = model.extinfo?.tier_index ?? [];
-  if (tiers.length === 0) return [];
   if (indexes.length !== tiers.length) return null;
-  const labels = indexes.map((optionIndex, tierIndex) => tiers[tierIndex]?.options?.[optionIndex]);
-  return labels.every((l): l is string => typeof l === 'string') ? labels : null;
+  const labels = tiers.flatMap((t, i) => (real.includes(t) ? [t.options[indexes[i]]] : []));
+  return labels.every((l): l is string => typeof l === 'string' && l.trim() !== '') ? labels : null;
 }
 
 /**

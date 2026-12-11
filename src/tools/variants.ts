@@ -5,8 +5,8 @@ import { BASE_URL, CURRENCY, captureWithSelections } from '../browser/session.js
 import { cache } from '../utils/cache.js';
 import { withErrorHandling } from '../utils/errors.js';
 import { formatPrice } from '../utils/price.js';
-import { resolveProductIds } from './product.js';
-import type { PdpModel, PdpResponse, SelectVariationResponse } from '../api/types.js';
+import { optionTiers, resolveProductIds } from './product.js';
+import type { PdpItem, PdpModel, PdpResponse, SelectVariationResponse } from '../api/types.js';
 
 /** Clicking every option on a long list costs a round trip each; keep it sane. */
 const MAX_STOCK_LOOKUPS = 12;
@@ -47,6 +47,16 @@ export function buildVariantRows(
       isPreOrder: m.extinfo?.is_pre_order,
     };
   });
+}
+
+/**
+ * The option buttons worth clicking for an exact stock count. Only a listing
+ * with one real axis has any: there each option selects exactly one model and
+ * is labelled with its name. With several axes no single click selects a model.
+ */
+export function stockLookupLabels(item: PdpItem | undefined): string[] {
+  const tiers = item ? optionTiers(item) : [];
+  return tiers.length === 1 ? tiers[0].options.filter((o) => o.trim()) : [];
 }
 
 function stockLabel(r: VariantRow): string {
@@ -108,7 +118,7 @@ export function registerVariantTools(server: McpServer): void {
             apiMatch: 'pdp/get_pc',
             selectionApiMatch: 'cart_panel/select_variation_pc',
             maxSelections: MAX_STOCK_LOOKUPS,
-            labelsFrom: (p) => (p.data?.item?.models ?? []).map((m) => m.name),
+            labelsFrom: (p) => stockLookupLabels(p.data?.item),
           });
           data = primary;
           stockByName = new Map();
@@ -133,7 +143,8 @@ export function registerVariantTools(server: McpServer): void {
         }
 
         const rows = buildVariantRows(item.models, stockByName);
-        if (rows.length === 0) {
+        const tiers = optionTiers(item);
+        if (rows.length === 0 || tiers.length === 0) {
           return {
             content: [
               {
@@ -147,7 +158,6 @@ export function registerVariantTools(server: McpServer): void {
         }
 
         const currency = item.currency || CURRENCY;
-        const tiers = item.tier_variations ?? [];
         const lines: string[] = [
           `🎚 **${item.title}**`,
           `${rows.length} variant${rows.length === 1 ? '' : 's'}${tiers.length ? ` | ${tiers.map((t) => t.name).join(' × ')}` : ''}`,

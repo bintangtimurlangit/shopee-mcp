@@ -9,6 +9,8 @@ import type {
   PdpResponse,
   PdpPriceValue,
   PdpAttribute,
+  PdpItem,
+  PdpTierVariation,
   PdpShipping,
   PdpShop,
 } from '../api/types.js';
@@ -42,6 +44,14 @@ export function resolveProductIds(
 ): { shopId: string; itemId: string } | null {
   if (shopId && itemId) return { shopId, itemId };
   return url ? parseProductUrl(url) : null;
+}
+
+/**
+ * The listing's real variation axes. Single-SKU listings can carry a placeholder
+ * tier whose only option is "" (issue #57), which is nothing a buyer can pick.
+ */
+export function optionTiers(item: PdpItem): PdpTierVariation[] {
+  return (item.tier_variations ?? []).filter((t) => t.options?.some((o) => o.trim()));
 }
 
 /**
