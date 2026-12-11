@@ -57,6 +57,9 @@ let discovered: { shopId: string; itemId: string } | null = null;
 // every tool short-circuits to the login prompt regardless of the ids passed.
 const PLACEHOLDER = { shopId: '1', itemId: '1' };
 
+/** A storefront category, taken from get_categories for the same reason. */
+let categoryId = '11044364';
+
 const CHECKS: Check[] = [
   {
     tool: 'search_products',
@@ -69,6 +72,29 @@ const CHECKS: Check[] = [
     },
   },
   {
+    tool: 'get_search_suggestions',
+    args: { query: 'mouse wirel' },
+    expect: ['Search suggestions', 'No suggestions', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_search_suggestions',
+    args: {},
+    expect: ['Trending searches', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_categories',
+    args: {},
+    expect: ['Shopee categories', 'Not signed in to Shopee'],
+    capture: (text) => {
+      categoryId = /🆔 `(\d+)`/.exec(text)?.[1] ?? categoryId;
+    },
+  },
+  {
+    tool: 'browse_category',
+    args: () => ({ categoryId, limit: 3 }),
+    expect: ['products | showing', 'No products listed', 'Not signed in to Shopee'],
+  },
+  {
     tool: 'get_product_detail',
     args: () => discovered ?? PLACEHOLDER,
     expect: ['Price:', 'Could not read product', 'Not signed in to Shopee'],
@@ -77,6 +103,16 @@ const CHECKS: Check[] = [
     tool: 'get_product_variants',
     args: () => discovered ?? PLACEHOLDER,
     expect: ['variant', 'Could not read product', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_recommendations',
+    args: () => ({ ...(discovered ?? PLACEHOLDER), kind: 'similar', limit: 3 }),
+    expect: ['Similar products', 'shows no similar', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_recommendations',
+    args: () => ({ ...(discovered ?? PLACEHOLDER), kind: 'same_shop', limit: 3 }),
+    expect: ['More from the same shop', 'shows no more', 'Not signed in to Shopee'],
   },
   {
     tool: 'get_product_reviews',

@@ -13,31 +13,39 @@ An MCP server for **exploring Shopee** — product search, prices, reviews, shop
 
 ## Tools
 
-| Tool                   | What it returns                                                                                                                                            |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_products`      | Keyword search with sorting, **filters** (price range, min rating, seller location, Shopee Mall only) & pagination — prices, sold counts, IDs, URLs.       |
-| `get_product_detail`   | One product — price & discount, rating, sold count, stock, category, **specs**, **shipping** (fee, free-shipping threshold, ETA), **seller**, description. |
-| `get_product_variants` | Every variant of a listing — model IDs, variant names, per-variant prices and availability. Opt into `includeStock` for exact counts.                      |
-| `get_product_reviews`  | Rating summary (star breakdown, with-media/comment counts) and pages of buyer reviews — filter by star rating, comments, or media.                         |
-| `get_shop_info`        | A seller's profile by shop ID or username — badges, rating, products, followers, chat response rate/time, join date, last active.                          |
-| `get_shop_products`    | One shop's catalogue, with sorting (popular, newest, top sales, price) & pagination.                                                                       |
-| `get_flash_sale`       | The current Flash Sale — session window, upcoming sessions, and deals with flash vs. original price and how much stock is claimed.                         |
-| `check_login_status`   | Whether the saved browser session is logged into Shopee — check this first instead of waiting on a slow failure.                                           |
+| Tool                     | What it returns                                                                                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_products`        | Keyword search with sorting, **filters** (price range, min rating, seller location, Shopee Mall only) & pagination — prices, sold counts, IDs, URLs.       |
+| `get_search_suggestions` | Completions for a partial query, as Shopee's search box offers them, or the searches trending now.                                                         |
+| `get_categories`         | Shopee's category tree: top-level categories, or one category's subcategories, with the IDs `browse_category` takes.                                       |
+| `browse_category`        | Products in a category, Shopee's recommended order or sorted by sales, newest or price, with the category's product count.                                 |
+| `get_product_detail`     | One product — price & discount, rating, sold count, stock, category, **specs**, **shipping** (fee, free-shipping threshold, ETA), **seller**, description. |
+| `get_product_variants`   | Every variant of a listing — model IDs, variant names, per-variant prices and availability. Opt into `includeStock` for exact counts.                      |
+| `get_recommendations`    | What Shopee recommends on a product's page: similar products from any shop, or more from the same shop.                                                    |
+| `get_product_reviews`    | Rating summary (star breakdown, with-media/comment counts) and pages of buyer reviews — filter by star rating, comments, or media.                         |
+| `get_shop_info`          | A seller's profile by shop ID or username — badges, rating, products, followers, chat response rate/time, join date, last active.                          |
+| `get_shop_products`      | One shop's catalogue, with sorting (popular, newest, top sales, price) & pagination.                                                                       |
+| `get_flash_sale`         | The current Flash Sale — session window, upcoming sessions, and deals with flash vs. original price and how much stock is claimed.                         |
+| `check_login_status`     | Whether the saved browser session is logged into Shopee — check this first instead of waiting on a slow failure.                                           |
 
 ### Tool annotations
 
 Per the [MCP annotations spec](https://modelcontextprotocol.io/) — every default tool is read-only, with no side effects.
 
-| Tool                   | Read-only | Idempotent | Destructive |
-| ---------------------- | :-------: | :--------: | :---------: |
-| `search_products`      |     ✓     |     ✓      |      –      |
-| `get_product_detail`   |     ✓     |     ✓      |      –      |
-| `get_product_variants` |     ✓     |     ✓      |      –      |
-| `get_product_reviews`  |     ✓     |     ✓      |      –      |
-| `get_shop_info`        |     ✓     |     ✓      |      –      |
-| `get_shop_products`    |     ✓     |     ✓      |      –      |
-| `get_flash_sale`       |     ✓     |     –      |      –      |
-| `check_login_status`   |     ✓     |     ✓      |      –      |
+| Tool                     | Read-only | Idempotent | Destructive |
+| ------------------------ | :-------: | :--------: | :---------: |
+| `search_products`        |     ✓     |     ✓      |      –      |
+| `get_search_suggestions` |     ✓     |     ✓      |      –      |
+| `get_categories`         |     ✓     |     ✓      |      –      |
+| `browse_category`        |     ✓     |     ✓      |      –      |
+| `get_product_detail`     |     ✓     |     ✓      |      –      |
+| `get_product_variants`   |     ✓     |     ✓      |      –      |
+| `get_recommendations`    |     ✓     |     ✓      |      –      |
+| `get_product_reviews`    |     ✓     |     ✓      |      –      |
+| `get_shop_info`          |     ✓     |     ✓      |      –      |
+| `get_shop_products`      |     ✓     |     ✓      |      –      |
+| `get_flash_sale`         |     ✓     |     –      |      –      |
+| `check_login_status`     |     ✓     |     ✓      |      –      |
 
 ## Account mode (experimental)
 
@@ -57,17 +65,18 @@ When the saved session is **logged in**, the server also offers tools that work 
 
 **Act on your account** — these modify your Shopee account:
 
-| Tool                 | What it does                                                                |
-| -------------------- | --------------------------------------------------------------------------- |
-| `add_to_cart`        | Adds a product — the exact variant via `modelId` — in a quantity of 1-20.   |
-| `update_cart_item`   | Changes a cart line's quantity, or removes it with `quantity: 0`.           |
-| `like_product`       | Likes or unlikes a product.                                                 |
-| `follow_shop`        | Follows or unfollows a shop.                                                |
-| `claim_shop_voucher` | Claims one of a shop's vouchers into your wallet (a claim can't be undone). |
+| Tool                 | What it does                                                                                                                                                                                |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `add_to_cart`        | Adds a product — the exact variant via `modelId` — in a quantity of 1-20.                                                                                                                   |
+| `update_cart_item`   | Changes a cart line's quantity, or removes it with `quantity: 0`.                                                                                                                           |
+| `preview_checkout`   | Prices chosen cart lines on Shopee's checkout page (subtotal, shipping per shop, service fee, damage protection, vouchers, coins, total) without ordering, then puts the cart's ticks back. |
+| `like_product`       | Likes or unlikes a product.                                                                                                                                                                 |
+| `follow_shop`        | Follows or unfollows a shop.                                                                                                                                                                |
+| `claim_shop_voucher` | Claims one of a shop's vouchers into your wallet (a claim can't be undone).                                                                                                                 |
 
 How they stay safe:
 
-- **Nothing checks out, pays, or touches addresses, payment methods, passwords, or chat.** Order detail omits your address and phone number.
+- **Nothing places an order, pays, or touches addresses, payment methods, passwords, or chat.** Order detail omits your address and phone number. `preview_checkout` opens the checkout page only to read its figures, clicks nothing there, and reports no address, name, phone or payment method.
 - Every action clicks **Shopee's own button** on the real page (never a hand-crafted request), then reports only what Shopee's response confirmed.
 - They check the current state first — liking a liked product, or claiming a claimed voucher, changes nothing.
 - They refuse rather than guess: a multi-variant listing needs an explicit `modelId`, `add_to_cart` verifies the quantity box shows exactly what you asked for and never falls back to "Buy Now", and `claim_shop_voucher` only clicks when the page's voucher buttons line up with the shop's voucher list.

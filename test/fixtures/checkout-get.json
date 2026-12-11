@@ -1,0 +1,664 @@
+{
+  "error": null,
+  "data": {
+    "checkout_price_data": {
+      "price_breakdown": [
+        {
+          "id": "merchandise_total",
+          "name": "Subtotal Pesanan",
+          "labels": [],
+          "value": 38900000000,
+          "display_value": "",
+          "formatted_text": {
+            "content": "",
+            "style": {
+              "color": "",
+              "text_decoration_line": ""
+            },
+            "attributes": null
+          },
+          "format": 0,
+          "tooltip_popup": null,
+          "tooltip_type": 0
+        },
+        {
+          "id": "insurance_price_before_discount",
+          "name": "Total Proteksi Produk",
+          "labels": [],
+          "value": 270000000,
+          "display_value": "",
+          "formatted_text": {
+            "content": "",
+            "style": {
+              "color": "",
+              "text_decoration_line": ""
+            },
+            "attributes": null
+          },
+          "format": 0,
+          "tooltip_popup": null,
+          "tooltip_type": 0
+        },
+        {
+          "id": "estimated_shipping_fee",
+          "name": "Subtotal Pengiriman",
+          "labels": [],
+          "value": 700000000,
+          "display_value": "",
+          "formatted_text": {
+            "content": "",
+            "style": {
+              "color": "",
+              "text_decoration_line": ""
+            },
+            "attributes": null
+          },
+          "format": 0,
+          "tooltip_popup": null,
+          "tooltip_type": 0
+        },
+        {
+          "id": "buyer_service_fee",
+          "name": "Biaya Layanan",
+          "labels": [],
+          "value": 400000000,
+          "display_value": "",
+          "formatted_text": {
+            "content": "",
+            "style": {
+              "color": "",
+              "text_decoration_line": ""
+            },
+            "attributes": null
+          },
+          "format": 0,
+          "tooltip_popup": {
+            "title": "Biaya Layanan",
+            "message": "Biaya layanan diterapkan agar kami dapat terus memberikan pengalaman berbelanja terbaik untukmu.",
+            "buttons": [
+              {
+                "text": "Pelajari Lebih Lanjut",
+                "color": "",
+                "action": 1,
+                "destination": "https://help.shopee.co.id/portal/4/article/108663"
+              },
+              {
+                "text": "OK",
+                "color": "#EE4D2D",
+                "action": 0
+              }
+            ]
+          },
+          "tooltip_type": 1
+        },
+        {
+          "id": "insurance_discount",
+          "name": "Diskon Proteksi Produk",
+          "labels": [],
+          "value": -27000000,
+          "display_value": "",
+          "formatted_text": {
+            "content": "",
+            "style": {
+              "color": "",
+              "text_decoration_line": ""
+            },
+            "attributes": null
+          },
+          "format": 0,
+          "tooltip_popup": null,
+          "tooltip_type": 0
+        }
+      ],
+      "disclaimers": [],
+      "total_savings": 27000000,
+      "payment_plan": null,
+      "total_payable": 40243000000,
+      "charge_currency_info": {
+        "has_different_charge_currency": false,
+        "charge_currency": "",
+        "total_payable_in_charge_currency": 0
+      },
+      "merchandise_subtotal": 38900000000,
+      "shipping_subtotal_before_discount": 700000000,
+      "shipping_discount_subtotal": 0,
+      "shipping_subtotal": 700000000,
+      "tax_payable": 0,
+      "tax_exemption": 0,
+      "import_tax_amount": 0,
+      "icms_amount": 0,
+      "iof_amount": 0,
+      "shipping_sst_amount": null,
+      "custom_tax_subtotal": 0,
+      "promocode_applied": null,
+      "credit_card_promotion": null,
+      "shopee_coins_redeemed": null,
+      "bundle_deals_discount": null,
+      "price_adjustment": null,
+      "buyer_txn_fee": 0,
+      "buyer_service_fee": 400000000,
+      "insurance_subtotal": 243000000,
+      "insurance_before_discount_subtotal": 270000000,
+      "insurance_discount_subtotal": 27000000,
+      "vat_subtotal": 0
+    },
+    "promotion_data": {
+      "can_use_coins": false,
+      "use_coins": false,
+      "platform_vouchers": [],
+      "free_shipping_voucher_info": {
+        "free_shipping_voucher_id": 0,
+        "free_shipping_voucher_code": "",
+        "disabled_reason": null,
+        "disabled_reason_code": 0,
+        "banner_info": {
+          "msg": "",
+          "learn_more_msg": ""
+        },
+        "required_be_channel_ids": [],
+        "required_spm_channels": [],
+        "display_info": {
+          "header": "",
+          "sub_header": "",
+          "mini_banner_text": null,
+          "icon_hash": "id-11134004-7rasg-m0lbqsawecy4ef",
+          "quota_percentage_used": null,
+          "voucher_end_ts": null
+        }
+      },
+      "spl_voucher_info": null,
+      "auto_apply_shop_voucher": false,
+      "auto_apply_platform_voucher": true,
+      "should_auto_update_shop_vouchers": false,
+      "should_auto_update_platform_vouchers": false,
+      "shop_voucher_selection_type": 0,
+      "platform_voucher_selection_type": 0,
+      "fsv_selection_type": 0,
+      "highlighted_platform_voucher_type": -1,
+      "platform_voucher_entrance": {
+        "labels": []
+      },
+      "shop_voucher_entrances": [
+        {
+          "shopid": 1082522935,
+          "status": true,
+          "briefs": []
+        },
+        {
+          "shopid": 300167659,
+          "status": true,
+          "briefs": []
+        }
+      ],
+      "checkout_voucher_drawer_info": "",
+      "applied_voucher_code": null,
+      "voucher_code": null,
+      "voucher_info": {
+        "coin_earned": 0,
+        "voucher_code": null,
+        "coin_percentage": 0,
+        "discount_percentage": 0,
+        "discount_value": 0,
+        "promotionid": 0,
+        "reward_type": 0,
+        "used_price": 0
+      },
+      "invalid_message": "",
+      "price_discount": 0,
+      "coin_info": {
+        "coin_breakdown": [],
+        "coin_offset": 0,
+        "coin_used": 0,
+        "coin_earn": 0,
+        "coin_earn_by_voucher": 0,
+        "coin_earn_by_maricredit": 0,
+        "coin_earn_rate_by_maricredit": 0
+      },
+      "card_promotion_id": null,
+      "card_promotion_enabled": false,
+      "exit_popup_info": {
+        "type": 0,
+        "total_savings": 0,
+        "total_coin_earned": 0
+      },
+      "is_auto_updated": false,
+      "is_auto_refresh_triggered": false,
+      "voucher_auto_refresh_result": {
+        "platform_voucher_action_type": 0,
+        "fsv_action_type": 0,
+        "shop_voucher_action_type": 0
+      }
+    },
+    "shoporders": [
+      {
+        "shop": {
+          "shopid": 1082522935,
+          "shop_name": "UGREEN Official Store",
+          "cb_option": false,
+          "is_official_shop": true,
+          "hide_seller_chat": false,
+          "remark_type": 0,
+          "support_ereceipt": false,
+          "shop_ereceipt_type": 0,
+          "seller_user_id": 1082771058,
+          "shop_tag": 1,
+          "label_texts": [],
+          "shop_labels": null
+        },
+        "items": [
+          {
+            "itemid": 22387241339,
+            "modelid": 245055682052,
+            "intent_info": {},
+            "shopid": 1082522935,
+            "quantity": 1,
+            "insurances": [
+              {
+                "insurance_product_id": "1749285878540410882",
+                "insurance_plan_id": "2184265748725731088",
+                "name": "Proteksi Kerusakan +",
+                "description": "Dapatkan kompensasi 100% jika barang rusak total atau dicuri dalam 6 bulan.",
+                "product_detail_page_url": "https://insurance.shopee.co.id/ec/ec-pdp.html?from=mp_checkout&locale=ID&product_id=1749285878540410882",
+                "coverage_period_desc": "",
+                "premium": 243000000,
+                "premium_before_discount": 270000000,
+                "insurance_quantity": 1,
+                "selected": true,
+                "display_priority": 0,
+                "discount_label": {
+                  "content": "{{discount}}% off",
+                  "style": {
+                    "color": "#EE4D2D",
+                    "text_decoration_line": ""
+                  },
+                  "attributes": [
+                    {
+                      "key": "discount",
+                      "value": "10",
+                      "url_text": "",
+                      "format": 0,
+                      "style": {
+                        "color": "",
+                        "text_decoration_line": ""
+                      },
+                      "data": {
+                        "type": 0,
+                        "tracker_info": {
+                          "type": 0,
+                          "source": 0
+                        },
+                        "link": "",
+                        "datetime_format": ""
+                      }
+                    }
+                  ]
+                },
+                "tooltip_popup": null,
+                "required_info": null
+              }
+            ],
+            "insurance_display": {
+              "insurances": [
+                {
+                  "insurance_product_id": "1749285878540410882",
+                  "insurance_plan_id": "2184265748725731088"
+                }
+              ],
+              "hide_recommended_label": false
+            },
+            "value_added_service_info": {
+              "installation_products": [],
+              "trade_in_products": [],
+              "warranty_products": []
+            },
+            "offerid": 0,
+            "shippable": true,
+            "non_shippable_err": "",
+            "none_shippable_reason": "",
+            "none_shippable_full_reason": "",
+            "warning": "",
+            "warning_type": 0,
+            "strikethrough_price": 0,
+            "price": 23900000000,
+            "icons": null,
+            "name": "UGREEN USB HUB Type C To USB 3.0 HDMI VGA, TF/SD Card, Ethernet, Audio",
+            "name_tr": "",
+            "model_name": "15495 5IN1",
+            "model_name_tr": "",
+            "add_on_deal_id": 0,
+            "item_group_id": null,
+            "is_add_on_sub_item": false,
+            "addon_deal_sub_type": null,
+            "add_on_deal_sub_display_mode": 0,
+            "image": "id-11134207-8224t-mkgermqhsvls41",
+            "checkout": true,
+            "categories": [
+              {
+                "catids": [100644, 101940, 101987]
+              }
+            ],
+            "is_pre_order": false,
+            "is_streaming_price": false,
+            "is_spl_zero_interest": false,
+            "spl_zero_interest_label": "",
+            "is_prescription": false,
+            "supports_free_returns": false,
+            "free_return_eligible": false,
+            "com_eligible": false,
+            "labels": [],
+            "channel_exclusive_info": {
+              "source_id": 0,
+              "token": "",
+              "is_live_stream": false,
+              "is_short_video": false,
+              "user_path_token": "",
+              "user_path_tokens": null,
+              "user_path_flag": 1
+            },
+            "stream_info": {
+              "streamer_id_live_stream": 0,
+              "streamer_id_short_video": 0
+            },
+            "spu_info": {
+              "itemid": 0,
+              "modelid": 0,
+              "shopid": 0,
+              "quantity": 0
+            },
+            "is_bom_item": false,
+            "show_quantity_selector": false,
+            "min_quantity": 0,
+            "max_quantity": 0,
+            "show_variation_selector": false,
+            "models": null,
+            "variations": null,
+            "final_price_display_mode": 0
+          }
+        ],
+        "tax_info": {
+          "use_new_custom_tax_msg": true,
+          "custom_tax_msg": "",
+          "custom_tax_msg_short": "",
+          "remove_custom_tax_hint": true,
+          "help_center_url": ""
+        },
+        "tax_payable": 0,
+        "import_tax_amount": 0,
+        "icms_amount": 0,
+        "iof_amount": 0,
+        "shipping_id": 1,
+        "shipping_fee_discount": 0,
+        "shipping_fee": 350000000,
+        "order_total_without_shipping": 24143000000,
+        "order_total": 24493000000,
+        "voucher_drawer_info": {
+          "selected_logistic_channelid": 8005,
+          "selected_masked_channelid": 0,
+          "selected_meta_channel_id": 0
+        }
+      },
+      {
+        "shop": {
+          "shopid": 300167659,
+          "shop_name": "Raich Aromatic & Chemical Supplies",
+          "cb_option": false,
+          "is_official_shop": false,
+          "hide_seller_chat": false,
+          "remark_type": 0,
+          "support_ereceipt": false,
+          "shop_ereceipt_type": 0,
+          "seller_user_id": 300187034,
+          "shop_tag": 2,
+          "label_texts": [],
+          "shop_labels": null
+        },
+        "items": [
+          {
+            "itemid": 28713657029,
+            "modelid": 185452511191,
+            "intent_info": {},
+            "shopid": 300167659,
+            "quantity": 1,
+            "insurances": [
+              {
+                "insurance_product_id": "1749285878540410882",
+                "insurance_plan_id": "2184265748725731088",
+                "name": "Proteksi Kerusakan +",
+                "description": "Dapatkan kompensasi 100% jika barang rusak total atau dicuri dalam 6 bulan.",
+                "product_detail_page_url": "https://insurance.shopee.co.id/ec/ec-pdp.html?from=mp_checkout&locale=ID&product_id=1749285878540410882",
+                "coverage_period_desc": "",
+                "premium": 170000000,
+                "premium_before_discount": 170000000,
+                "insurance_quantity": 1,
+                "selected": false,
+                "display_priority": 0,
+                "tooltip_popup": null,
+                "required_info": null
+              }
+            ],
+            "insurance_display": {
+              "insurances": [
+                {
+                  "insurance_product_id": "1749285878540410882",
+                  "insurance_plan_id": "2184265748725731088"
+                }
+              ],
+              "hide_recommended_label": false
+            },
+            "value_added_service_info": {
+              "installation_products": [],
+              "trade_in_products": [],
+              "warranty_products": []
+            },
+            "offerid": 0,
+            "shippable": true,
+            "non_shippable_err": "",
+            "none_shippable_reason": "",
+            "none_shippable_full_reason": "",
+            "warning": "",
+            "warning_type": 0,
+            "strikethrough_price": 0,
+            "price": 15000000000,
+            "icons": null,
+            "name": "Alat Potong Sabun Batang Soap Cutter String Knife Wire Knife Pisau Kawat Soap Bar Slicer DIY Soap Bar Tools Pemotong Sabun Hand Poured Sabun Handmade Cutting Kayu",
+            "name_tr": "",
+            "model_name": "Soap Cutter",
+            "model_name_tr": "",
+            "add_on_deal_id": 0,
+            "item_group_id": null,
+            "is_add_on_sub_item": false,
+            "addon_deal_sub_type": null,
+            "add_on_deal_sub_display_mode": 0,
+            "image": "id-11134207-7rasm-m17w83f16fwf55",
+            "checkout": true,
+            "categories": [
+              {
+                "catids": [100636, 100717, 101233]
+              }
+            ],
+            "is_pre_order": false,
+            "is_streaming_price": false,
+            "is_spl_zero_interest": false,
+            "spl_zero_interest_label": "",
+            "is_prescription": false,
+            "supports_free_returns": false,
+            "free_return_eligible": false,
+            "com_eligible": false,
+            "labels": [],
+            "channel_exclusive_info": {
+              "source_id": 0,
+              "token": "",
+              "is_live_stream": false,
+              "is_short_video": false,
+              "user_path_token": "",
+              "user_path_tokens": null,
+              "user_path_flag": 1
+            },
+            "stream_info": {
+              "streamer_id_live_stream": 0,
+              "streamer_id_short_video": 0
+            },
+            "spu_info": {
+              "itemid": 0,
+              "modelid": 0,
+              "shopid": 0,
+              "quantity": 0
+            },
+            "is_bom_item": false,
+            "show_quantity_selector": false,
+            "min_quantity": 0,
+            "max_quantity": 0,
+            "show_variation_selector": false,
+            "models": null,
+            "variations": null,
+            "final_price_display_mode": 0
+          }
+        ],
+        "tax_info": {
+          "use_new_custom_tax_msg": true,
+          "custom_tax_msg": "",
+          "custom_tax_msg_short": "",
+          "remove_custom_tax_hint": true,
+          "help_center_url": ""
+        },
+        "tax_payable": 0,
+        "import_tax_amount": 0,
+        "icms_amount": 0,
+        "iof_amount": 0,
+        "shipping_id": 2,
+        "shipping_fee_discount": 0,
+        "shipping_fee": 350000000,
+        "order_total_without_shipping": 15000000000,
+        "order_total": 15350000000,
+        "voucher_drawer_info": {
+          "selected_logistic_channelid": 8005,
+          "selected_masked_channelid": 0,
+          "selected_meta_channel_id": 0
+        }
+      }
+    ],
+    "shipping_orders": [
+      {
+        "shoporder_indexes": [0],
+        "selected_logistic_channelid": 8005,
+        "shipping_fee": 350000000,
+        "shipping_fee_discount": 0,
+        "buyer_address_data": {
+          "addressid": 987654321,
+          "name": "Budi Santoso",
+          "phone": "6281299990000",
+          "address": "Jl. Kenanga No. 7",
+          "full_address": "Jl. Kenanga No. 7, Kebayoran Baru, Jakarta Selatan 12160",
+          "city": "Jakarta Selatan",
+          "zipcode": "12160"
+        },
+        "logistics": {
+          "logistic_channels": {
+            "8005": {
+              "channel_data": {
+                "channelid": 8005,
+                "name": "Hemat Kargo"
+              },
+              "delivery_data": {
+                "min_days": 2,
+                "max_days": 3
+              },
+              "buyer_address_data": {
+                "addressid": 987654321,
+                "name": "Budi Santoso",
+                "phone": "6281299990000",
+                "address": "Jl. Kenanga No. 7",
+                "full_address": "Jl. Kenanga No. 7, Kebayoran Baru, Jakarta Selatan 12160",
+                "city": "Jakarta Selatan",
+                "zipcode": "12160"
+              }
+            }
+          }
+        }
+      },
+      {
+        "shoporder_indexes": [1],
+        "selected_logistic_channelid": 8005,
+        "shipping_fee": 350000000,
+        "shipping_fee_discount": 0,
+        "buyer_address_data": {
+          "addressid": 987654321,
+          "name": "Budi Santoso",
+          "phone": "6281299990000",
+          "address": "Jl. Kenanga No. 7",
+          "full_address": "Jl. Kenanga No. 7, Kebayoran Baru, Jakarta Selatan 12160",
+          "city": "Jakarta Selatan",
+          "zipcode": "12160"
+        },
+        "logistics": {
+          "logistic_channels": {
+            "8005": {
+              "channel_data": {
+                "channelid": 8005,
+                "name": "Hemat Kargo"
+              },
+              "delivery_data": {
+                "min_days": 2,
+                "max_days": 3
+              },
+              "buyer_address_data": {
+                "addressid": 987654321,
+                "name": "Budi Santoso",
+                "phone": "6281299990000",
+                "address": "Jl. Kenanga No. 7",
+                "full_address": "Jl. Kenanga No. 7, Kebayoran Baru, Jakarta Selatan 12160",
+                "city": "Jakarta Selatan",
+                "zipcode": "12160"
+              }
+            }
+          }
+        }
+      }
+    ],
+    "buyer_info": {
+      "kyc_info": null,
+      "checkout_email": "budi.santoso@example.com",
+      "spl_activation_status": 0,
+      "authorize_to_leave_preference": 0,
+      "shipping_channel_preference": 0,
+      "preferred_address_id": 987654321,
+      "preferred_address_type": 0,
+      "vip_subscription_status": 0
+    },
+    "dropshipping_info": {
+      "enabled": false,
+      "name": "Budi Santoso",
+      "phone_number": "6281299990000"
+    },
+    "selected_payment_channel_data": {
+      "version": 2,
+      "option_info": "",
+      "channel_id": 8005200,
+      "groups": {
+        "bank_transfer": true,
+        "spm_channel": true
+      },
+      "channel_item_option_info": {
+        "option_info": "89052001"
+      },
+      "text_info": {},
+      "is_cod_payment_available": false,
+      "ros_opt_in": false,
+      "name": "Transfer Bank",
+      "support_advance_booking": true,
+      "is_split_checkout_eligible": false,
+      "combined_payments_info": {
+        "base_payable": 0,
+        "total_payable": 0,
+        "price_breakdown": [],
+        "splits": []
+      }
+    },
+    "can_checkout": true,
+    "disabled_checkout_info": {
+      "description": "",
+      "auto_popup": false,
+      "error_infos": []
+    }
+  }
+}

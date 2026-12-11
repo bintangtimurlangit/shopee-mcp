@@ -1,0 +1,39 @@
+{
+  "error": null,
+  "data": {
+    "queries": [
+      {
+        "text": "Airpods 5",
+        "hint": "Airpods 5"
+      },
+      {
+        "text": "DJI Pocket 4",
+        "hint": "DJI Pocket 4"
+      },
+      {
+        "text": "Gamesir G7 Pro",
+        "hint": "Gamesir G7 Pro"
+      },
+      {
+        "text": "Snowsky Disc",
+        "hint": "Snowsky Disc"
+      },
+      {
+        "text": "DJI Osmo Pocket 4 Pro",
+        "hint": "DJI Osmo Pocket 4 Pro"
+      },
+      {
+        "text": "Pegboard IKEA",
+        "hint": "Pegboard IKEA"
+      },
+      {
+        "text": "Fitbit Air",
+        "hint": "Fitbit Air"
+      },
+      {
+        "text": "Harman Kardon Aura Studio 4",
+        "hint": "Harman Kardon Aura Studio 4"
+      }
+    ]
+  }
+}

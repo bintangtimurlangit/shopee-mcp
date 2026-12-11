@@ -1,0 +1,130 @@
+{
+  "error": null,
+  "data": {
+    "category_list": [
+      {
+        "catid": 11044258,
+        "parent_catid": 0,
+        "name": "Electronics",
+        "display_name": "Elektronik",
+        "level": 1,
+        "children": [
+          {
+            "catid": 11044352,
+            "parent_catid": 11044258,
+            "name": "Console Machines",
+            "display_name": "Konsol Game",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11044362,
+            "parent_catid": 11044258,
+            "name": "Console Accessories",
+            "display_name": "Aksesoris Konsol",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11044363,
+            "parent_catid": 11044258,
+            "name": "Casting Devices",
+            "display_name": "Alat Casting",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11044259,
+            "parent_catid": 11044258,
+            "name": "Foot Baths & Spas",
+            "display_name": "Foot Bath & Spa",
+            "level": 2,
+            "children": null
+          }
+        ]
+      },
+      {
+        "catid": 11043451,
+        "parent_catid": 0,
+        "name": "Food & Beverages",
+        "display_name": "Makanan & Minuman",
+        "level": 1,
+        "children": [
+          {
+            "catid": 11043453,
+            "parent_catid": 11043451,
+            "name": "Snacks",
+            "display_name": "Makanan Ringan",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11043467,
+            "parent_catid": 11043451,
+            "name": "Food Staples",
+            "display_name": "Bahan Pokok",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11043496,
+            "parent_catid": 11043451,
+            "name": "Breakfast Cereals & Spread",
+            "display_name": "Menu Sarapan",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11043502,
+            "parent_catid": 11043451,
+            "name": "Beverages",
+            "display_name": "Minuman",
+            "level": 2,
+            "children": null
+          }
+        ]
+      },
+      {
+        "catid": 11044364,
+        "parent_catid": 0,
+        "name": "Computer & Accessories",
+        "display_name": "Komputer & Aksesoris",
+        "level": 1,
+        "children": [
+          {
+            "catid": 11044365,
+            "parent_catid": 11044364,
+            "name": "Desktop Computers",
+            "display_name": "Desktop",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11044371,
+            "parent_catid": 11044364,
+            "name": "Monitors",
+            "display_name": "Monitor",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11044372,
+            "parent_catid": 11044364,
+            "name": "Desktop & Laptop Components",
+            "display_name": "Komponen Desktop & Laptop",
+            "level": 2,
+            "children": null
+          },
+          {
+            "catid": 11044386,
+            "parent_catid": 11044364,
+            "name": "Data Storage",
+            "display_name": "Penyimpanan Data",
+            "level": 2,
+            "children": null
+          }
+        ]
+      }
+    ]
+  }
+}

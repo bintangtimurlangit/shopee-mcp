@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerSearchTools } from './tools/search.js';
+import { registerDiscoverTools } from './tools/discover.js';
 import { registerProductTools } from './tools/product.js';
 import { registerVariantTools } from './tools/variants.js';
 import { registerStatusTools } from './tools/status.js';
@@ -13,6 +14,7 @@ import { registerReviewTools } from './tools/reviews.js';
 import { registerShopTools } from './tools/shop.js';
 import { registerFlashSaleTools } from './tools/flashsale.js';
 import { registerCartTools } from './tools/cart.js';
+import { registerCheckoutTools } from './tools/checkout.js';
 import { registerAccountTools } from './tools/account.js';
 import { registerActionTools } from './tools/actions.js';
 import { accountToolsSetting, initAccountMode, refreshAccountMode } from './account-mode.js';
@@ -39,6 +41,7 @@ async function main() {
   // session (see src/browser/session.ts) — sign in once with the `login`
   // tool or `shopee-mcp login`.
   registerSearchTools(server);
+  registerDiscoverTools(server);
   registerProductTools(server);
   registerVariantTools(server);
   registerReviewTools(server);
@@ -51,6 +54,7 @@ async function main() {
   initAccountMode(server);
   registerAccountTools(server);
   registerCartTools(server);
+  registerCheckoutTools(server);
   registerActionTools(server);
 
   const transport = new StdioServerTransport();
