@@ -34,7 +34,7 @@ import { buildSearchPath } from '../src/tools/search.js';
 import { parseProductUrl, requireProductIds } from '../src/tools/shared.js';
 import { ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
-import { formatDuration, formatShop } from '../src/tools/shop.js';
+import { formatDuration, formatShop, formatShopResult } from '../src/tools/shop.js';
 import { collectFlashItems, flashStockText } from '../src/tools/flashsale.js';
 import { formatCart, modelOptionLabels, pickModel, findCartItem } from '../src/tools/cart.js';
 import {
@@ -1723,5 +1723,40 @@ test('resultData: whole-unit prices, matching the advertised output schema', () 
   assert.deepEqual(
     [card.price, card.priceMax, card.priceWithVoucher, card.rating, card.sold, card.location],
     [304920, null, 295772, null, '10RB+ terjual', null],
+  );
+});
+
+// ─── shop search ─────────────────────────────────────────────────────────────
+
+test('formatShopResult: name, badges, stats, and the location from its listings', () => {
+  const text = formatShopResult(
+    {
+      shopid: 37146675,
+      username: 'logitechstore',
+      shopname: 'Logitech Official Shop',
+      follower_count: 674596,
+      products: 175,
+      shop_rating: 4.913602,
+      response_rate: 99,
+      response_time: 4944,
+      is_official_shop: true,
+      items: [{ item_basic: {} }, { item_basic: { shop_location: 'KOTA JAKARTA PUSAT' } }],
+    },
+    1,
+  );
+  assert.equal(
+    text,
+    [
+      '1. **Logitech Official Shop** [Shopee Mall] — @logitechstore',
+      '   ⭐ 4.9 | 👥 674.596 followers | 📦 175 products | 💬 99% response (~1 h) | 📍 KOTA JAKARTA PUSAT',
+      '   🆔 Shop ID: `37146675` | 🔗 https://shopee.co.id/logitechstore',
+    ].join('\n'),
+  );
+});
+
+test('formatShopResult: a bare shop still gets a name and a working link', () => {
+  assert.equal(
+    formatShopResult({ shopid: 9 }, 3),
+    '3. **Shop 9**\n   🆔 Shop ID: `9` | 🔗 https://shopee.co.id/shop/9',
   );
 });

@@ -7,7 +7,13 @@ import { ToolError } from '../utils/errors.js';
 import { formatCount, truncate } from '../utils/format.js';
 import { buildSearchPath, flattenSearchItems, formatResultList } from './search.js';
 import { READ_ONLY, limitArg, numericId, tool } from './shared.js';
-import type { SearchItemsResponse, ShopBase, ShopBaseResponse } from '../api/types.js';
+import type {
+  SearchItemsResponse,
+  SearchUser,
+  SearchUserResponse,
+  ShopBase,
+  ShopBaseResponse,
+} from '../api/types.js';
 
 /** "2h", "3 days" — Shopee reports response time in seconds. */
 export function formatDuration(seconds: number): string {
@@ -64,7 +70,66 @@ export function formatShop(s: ShopBase, now: number = Date.now()): string {
   return lines.filter((l, i) => l !== '' || (i > 0 && lines[i - 1] !== '')).join('\n');
 }
 
+/** One shop from a shop search, as a numbered entry. */
+export function formatShopResult(u: SearchUser, rank: number): string {
+  const location = u.items?.find((i) => i.item_basic?.shop_location)?.item_basic?.shop_location;
+  const stats = [
+    u.shop_rating ? `⭐ ${u.shop_rating.toFixed(1)}` : '',
+    typeof u.follower_count === 'number' ? `👥 ${formatCount(u.follower_count)} followers` : '',
+    typeof u.products === 'number' ? `📦 ${formatCount(u.products)} products` : '',
+    typeof u.response_rate === 'number'
+      ? `💬 ${u.response_rate}% response${u.response_time ? ` (~${formatDuration(u.response_time)})` : ''}`
+      : '',
+    location ? `📍 ${location}` : '',
+  ].filter(Boolean);
+  const badges = shopBadges({
+    is_official_shop: Boolean(u.is_official_shop),
+    is_preferred_plus_seller: Boolean(u.ps_plus),
+  });
+  return [
+    `${rank}. **${u.shopname || u.username || `Shop ${u.shopid}`}**${badges}${u.username ? ` — @${u.username}` : ''}`,
+    stats.length ? `   ${stats.join(' | ')}` : '',
+    `   🆔 Shop ID: \`${u.shopid}\` | 🔗 ${BASE_URL}/${u.username || `shop/${u.shopid}`}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
 export function registerShopTools(server: McpServer): void {
+  tool(
+    server,
+    'search_shops',
+    {
+      description:
+        'Search for Shopee shops (sellers) by name or keyword. Returns each shop’s name, username, Shopee Mall / Star+ ' +
+        'badges, rating, follower and product counts, chat response rate, location and shop ID. ' +
+        'Follow up with get_shop_info or get_shop_products.',
+      inputSchema: {
+        query: z.string().min(1).describe('Shop name or keyword, e.g. "logitech"'),
+        limit: limitArg(20, 10, 'shops'),
+      },
+      annotations: READ_ONLY,
+    },
+    ({ query, limit }) =>
+      cached(['shop-search', query, limit], async () => {
+        // The shop tab of search. The product results page also calls this API,
+        // but only for the single shop it features above the products.
+        const data = await shopeeCapture<SearchUserResponse>(
+          shopeeUrl(`/search_user?${new URLSearchParams({ keyword: query }).toString()}`),
+          'search/search_user',
+        );
+        const shops = (data.data?.users ?? []).slice(0, limit);
+        if (shops.length === 0) return `No shops found for "${query}". Try a different keyword.`;
+        const total = data.data?.total_count ?? shops.length;
+        return [
+          `🏪 Shops matching "${query}"`,
+          `📊 Showing ${shops.length} of ${formatCount(Math.max(total, shops.length))}`,
+          '',
+          shops.map((u, i) => formatShopResult(u, i + 1)).join('\n\n'),
+        ].join('\n');
+      }),
+  );
+
   tool(
     server,
     'get_shop_info',
