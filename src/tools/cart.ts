@@ -16,6 +16,7 @@ import {
   clickButton,
   clickForResponse,
   exactly,
+  pollUntil,
   waitForButton,
   waitForCollected,
 } from '../browser/session.js';
@@ -125,9 +126,12 @@ async function setQuantity(page: Page, quantity: number): Promise<void> {
   let shown = await read();
   for (let attempt = 0; attempt < quantity + 5 && shown !== String(quantity); attempt++) {
     if (shown !== null && Number(shown) > quantity) break;
+    const before = shown;
     if (!(await clickButton(page, INCREASE))) break;
-    await page.waitForTimeout(350);
-    shown = await read();
+    await pollUntil(async () => (shown = await read()) !== before, {
+      timeoutMs: 350,
+      intervalMs: 50,
+    });
   }
   if (shown !== String(quantity)) {
     throw new ToolError(
@@ -221,8 +225,8 @@ async function addToCart(ids: ProductIds, modelId: string | undefined, quantity:
           throw new ToolError(`Shopee did not register the "${label}" option. Nothing was added.`);
         }
       }
-      // Let the variant's own request land and re-render the buy box first.
-      await page.waitForTimeout(1200);
+      // Picking a variant re-renders the buy box; let that finish first.
+      if (labels.length) await page.waitForTimeout(1200);
       await setQuantity(page, quantity);
 
       // One attempt only: a second click could add the item twice.
@@ -284,7 +288,8 @@ export interface ControlQuery {
   line?: { shopid: number; itemid: number; variant: string };
   /** Label pattern of the button. Without one, the row's own checkbox. */
   control?: string;
-  act: 'click' | 'read';
+  /** 'find' only counts the matching rows. */
+  act: 'click' | 'read' | 'find';
 }
 
 export interface ControlResult {
@@ -333,7 +338,7 @@ export function findControl({ line, control, act }: ControlQuery): ControlResult
     );
   }
   const none = { rows: roots.length, clicked: false, value: null };
-  if (roots.length !== 1) return none;
+  if (roots.length !== 1 || act === 'find') return none;
 
   if (!control) {
     const box = roots[0].querySelector<HTMLInputElement>('input[type="checkbox"]');
@@ -357,6 +362,16 @@ export function findControl({ line, control, act }: ControlQuery): ControlResult
 
 export const useControl = (page: Page, query: ControlQuery): Promise<ControlResult> =>
   page.evaluate(findControl, query);
+
+/**
+ * Wait for the cart page to paint this line's row. The payload that describes
+ * it lands first, and the row gets its handlers as it is painted.
+ */
+export const waitForRow = (page: Page, line: ControlQuery['line']): Promise<boolean> =>
+  pollUntil(async () => (await useControl(page, { line, act: 'find' })).rows > 0, {
+    timeoutMs: 5000,
+    intervalMs: 100,
+  });
 
 /**
  * How to find a line's row on the cart page. The variation label is checked
@@ -523,10 +538,8 @@ export function registerCartTools(server: McpServer): void {
                 `That changes the quantity by ${Math.abs(diff)}; the limit is ${MAX_QUANTITY_STEP} per call. Nothing was changed.`,
               );
             }
-            // Give React a moment to paint the rows the payload describes.
-            await page.waitForTimeout(1500);
-
             const row = rowOf(item, lines);
+            await waitForRow(page, row);
             const click = async (control: string): Promise<boolean> => {
               const hit = await useControl(page, { line: row, control, act: 'click' });
               if (hit.rows !== 1 && !cartEdits(got, item)) {

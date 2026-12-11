@@ -2555,6 +2555,18 @@ test('cart rows: reads the quantity box beside a button, and leaves a disabled o
   assert.deepEqual([hit.clicked, only.plus.clicks], [false, 0]);
 });
 
+test('cart rows: looking for a row touches nothing', () => {
+  const only = fakeCartRow('/Kaos-i.9.77', 'Kaos', '');
+  const line = { shopid: 9, itemid: 77, variant: '' };
+  assert.deepEqual(inFakeCart([only.row], { line, act: 'find' }), {
+    rows: 1,
+    clicked: false,
+    value: null,
+  });
+  assert.equal(only.box.clicks, 0);
+  assert.equal(inFakeCart([], { line, act: 'find' }).rows, 0);
+});
+
 test('rowOf: the variation label is only needed when the item is in the cart twice', () => {
   const red = cartLine({ itemid: 2, modelid: 200, model_name: 'Red' });
   const blue = cartLine({ itemid: 2, modelid: 201, model_name: 'Blue' });

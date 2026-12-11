@@ -98,6 +98,7 @@ function toggleViaButton<P>(
         throw new ToolError(`Could not read the ${t.words.page} page. Nothing was changed.`);
       }
       if (on === t.want) return { changed: false, payload };
+      // The button renders before React attaches its handler; let it settle.
       await page.waitForTimeout(1500);
       if (!(await clickButton(page, t.button))) {
         throw new ToolError(`Could not find the ${t.words.button} button. Nothing was changed.`);
@@ -241,6 +242,7 @@ export function registerActionTools(server: McpServer): void {
             if (target.is_claimed_before) {
               return `ℹ️ You already claimed \`${voucherCode}\`. Nothing was changed.`;
             }
+            // The buttons render before React attaches their handlers; let it settle.
             await page.waitForTimeout(1500);
             // The strip renders one button per voucher, in payload order. Only click
             // when the counts line up, so a layout change can't claim the wrong one.

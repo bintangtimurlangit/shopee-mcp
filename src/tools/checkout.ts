@@ -20,7 +20,7 @@ import { registerAccountTool } from '../account-mode.js';
 import { NotedError, ToolError } from '../utils/errors.js';
 import { formatPrice } from '../utils/format.js';
 import { numericId, tool } from './shared.js';
-import { cartLines, lineUpdates, matchCartLine, rowOf, useControl } from './cart.js';
+import { cartLines, lineUpdates, matchCartLine, rowOf, useControl, waitForRow } from './cart.js';
 import type { CartItem, CartResponse } from './cart.js';
 
 // ─── Choosing and ticking cart lines ─────────────────────────────────────────
@@ -84,7 +84,9 @@ async function toggleLine(
   assertOffCheckout(page);
   const want = !line.checkout;
   const before = selectionUpdates(got, line, want);
-  const { clicked } = await useControl(page, { line: rowOf(line, lines), act: 'click' });
+  const row = rowOf(line, lines);
+  await waitForRow(page, row);
+  const { clicked } = await useControl(page, { line: row, act: 'click' });
   return (
     clicked && (await waitForCollected(got, (c) => selectionUpdates(c, line, want) > before, 12000))
   );
@@ -124,9 +126,7 @@ async function restoreSelection(
     await page.goto(shopeeUrl('/cart'), { waitUntil: 'domcontentloaded', timeout: 30000 });
     await waitForCollected(got, (c) => responsesTo(c, '/cart/get').length > seen, 30000);
     const fresh = responsesTo(got, '/cart/get')[seen];
-    if (!fresh) return undefined;
-    await page.waitForTimeout(1500);
-    return cartLines(fresh.json as CartResponse);
+    return fresh && cartLines(fresh.json as CartResponse);
   };
   try {
     const restored = await restoreTicks(
@@ -340,19 +340,22 @@ async function previewCheckout(selection: CheckoutSelection): Promise<string> {
         });
         const lines = cartLines(cart);
         const wasTicked = new Set(lines.filter((l) => l.checkout).map(lineKey));
-        const want = new Set(linesToPreview(lines, selection).map(lineKey));
-        // Give React a moment to paint the rows the payload describes.
-        await page.waitForTimeout(1500);
+        const wanted = linesToPreview(lines, selection);
+        const want = new Set(wanted.map(lineKey));
+        // The Checkout button is only good once the page has painted the cart.
+        await waitForRow(page, rowOf(wanted[0], lines));
 
         try {
-          for (const line of togglesFor(lines, want)) {
+          const toggles = togglesFor(lines, want);
+          for (const line of toggles) {
             if (!(await toggleLine(page, got, line, lines))) {
               throw new ToolError(
                 `Could not tick "${line.name}" in the cart. Nothing was ordered.`,
               );
             }
           }
-          await page.waitForTimeout(1000);
+          // Shopee has accepted the ticks; let the page apply them to its total.
+          if (toggles.length) await page.waitForTimeout(1000);
           assertOffCheckout(page);
           if (!(await clickButton(page, CHECKOUT_BUTTON))) {
             throw new ToolError(
