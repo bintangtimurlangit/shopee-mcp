@@ -8,7 +8,18 @@ import { setLoggedIn } from '../account-mode.js';
  */
 export class ToolError extends Error {}
 
+/** Reported as `cause` would be on its own, followed by `note`. */
+export class NotedError extends Error {
+  constructor(
+    override readonly cause: unknown,
+    readonly note: string,
+  ) {
+    super(note);
+  }
+}
+
 function errorText(err: unknown): string {
+  if (err instanceof NotedError) return `${errorText(err.cause)}\n${err.note}`;
   if (err instanceof ShopeeAuthRequiredError) {
     // The session is gone: fall back to read-only mode until it's back.
     setLoggedIn(false);

@@ -33,7 +33,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import { buildSearchPath } from '../src/tools/search.js';
 import { parseProductRef, parseProductUrl, requireProductIds } from '../src/tools/shared.js';
-import { ToolError, withErrorHandling } from '../src/utils/errors.js';
+import { NotedError, ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
 import { formatDuration, formatShop, formatShopResult } from '../src/tools/shop.js';
 import { collectFlashItems, flashStockText } from '../src/tools/flashsale.js';
@@ -107,6 +107,7 @@ import {
   formatCheckoutPreview,
   lineKey,
   linesToPreview,
+  restoreTicks,
   selectionUpdates,
   togglesFor,
 } from '../src/tools/checkout.js';
@@ -2447,4 +2448,66 @@ test('selectionUpdates: a tick counts only for the line and the state asked for'
   assert.equal(selectionUpdates(got, line, true), 0);
   assert.equal(selectionUpdates(got, line, false), 1);
   assert.equal(selectionUpdates(got, cartLine({ itemid: 77, modelid: 6 }), true), 1);
+});
+
+// ─── preview_checkout: putting the ticks back ────────────────────────────────
+
+/** A cart whose ticks `restoreTicks` reads and clicks; `sticks` is whether a click holds. */
+function fakeTickedCart(lines: CartItem[], sticks: boolean) {
+  const stats = { reads: 0, clicks: 0 };
+  const read = async (): Promise<CartItem[]> => {
+    stats.reads++;
+    return lines.map((l) => ({ ...l }));
+  };
+  const toggle = async (line: CartItem): Promise<boolean> => {
+    stats.clicks++;
+    const real = lines.find((l) => lineKey(l) === lineKey(line));
+    if (real && sticks) real.checkout = !real.checkout;
+    return true;
+  };
+  return { stats, read, toggle };
+}
+
+test('restoreTicks: clicks the lines that differ, then reads the cart again to confirm', async () => {
+  const a = cartLine({ itemid: 1, checkout: false });
+  const b = cartLine({ itemid: 2, checkout: true });
+  const cart = fakeTickedCart([a, b], true);
+  assert.equal(await restoreTicks(cart.read, cart.toggle, new Set([lineKey(a)])), true);
+  assert.deepEqual(cart.stats, { reads: 2, clicks: 2 });
+  assert.deepEqual([a.checkout, b.checkout], [true, false]);
+
+  const untouched = fakeTickedCart([a, b], true);
+  assert.equal(await restoreTicks(untouched.read, untouched.toggle, new Set([lineKey(a)])), true);
+  assert.deepEqual(untouched.stats, { reads: 1, clicks: 0 });
+});
+
+test('restoreTicks: a click Shopee acknowledged but that did not hold is not a restore', async () => {
+  const a = cartLine({ itemid: 1, checkout: true });
+  const cart = fakeTickedCart([a], false);
+  assert.equal(await restoreTicks(cart.read, cart.toggle, new Set()), false);
+  assert.equal(await restoreTicks(async () => undefined, cart.toggle, new Set()), false);
+});
+
+test('a note about what was left behind follows any kind of error', async () => {
+  const note = '⚠️ Check your cart.';
+  const text = async (cause: unknown): Promise<string> => {
+    const result = await withErrorHandling(async () => {
+      throw new NotedError(cause, note);
+    });
+    assert.equal(result.isError, true);
+    return (result.content[0] as { text: string }).text;
+  };
+  assert.equal(
+    await text(new ToolError('Could not tick "Hub".')),
+    `❌ Could not tick "Hub".\n${note}`,
+  );
+  assert.match(
+    await text(new ShopeeAPIError('error 5 for checkout/get')),
+    /error 5 for checkout\/get\n⚠️ Check/,
+  );
+  assert.match(await text(new Error('page.evaluate: navigated')), /navigated\n⚠️ Check/);
+  assert.match(
+    await text(new ShopeeAuthRequiredError()),
+    /Not signed in[^]*\n⚠️ Check your cart\.$/,
+  );
 });

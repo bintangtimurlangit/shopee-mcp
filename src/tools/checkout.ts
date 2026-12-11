@@ -17,7 +17,7 @@ import { checkShopeeJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
 import { CURRENCY, clickButton, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
-import { ToolError } from '../utils/errors.js';
+import { NotedError, ToolError } from '../utils/errors.js';
 import { formatPrice } from '../utils/format.js';
 import { numericId, tool } from './shared.js';
 import { lineUpdates, rowOf, useControl } from './cart.js';
@@ -111,24 +111,48 @@ async function toggleLine(
 const RESTORE_FAILED =
   "⚠️ Could not confirm that your cart's ticked lines are back as they were. Check them in the cart.";
 
+/**
+ * Put the ticks back and confirm they held: read the cart, click the lines that
+ * differ from `ticked`, and read it again. A click Shopee acknowledged is not
+ * proof, so only a read that needs no clicks counts as restored.
+ */
+export async function restoreTicks(
+  read: () => Promise<CartItem[] | undefined>,
+  toggle: (line: CartItem, lines: CartItem[]) => Promise<boolean>,
+  ticked: Set<string>,
+): Promise<boolean> {
+  for (let round = 0; ; round++) {
+    const lines = await read();
+    if (!lines) return false;
+    const off = togglesFor(lines, ticked);
+    if (!off.length) return true;
+    if (round === 2) return false;
+    for (const line of off) if (!(await toggle(line, lines))) break;
+  }
+}
+
 /** Leave whatever page this is for the cart, and tick exactly the lines that were ticked before. */
 async function restoreSelection(
   page: Page,
   got: CollectedResponse[],
   ticked: Set<string>,
 ): Promise<string> {
-  try {
+  const read = async (): Promise<CartItem[] | undefined> => {
     const seen = responsesTo(got, '/cart/get').length;
     await page.goto(shopeeUrl('/cart'), { waitUntil: 'domcontentloaded', timeout: 30000 });
     await waitForCollected(got, (c) => responsesTo(c, '/cart/get').length > seen, 30000);
     const fresh = responsesTo(got, '/cart/get')[seen];
-    if (!fresh) return RESTORE_FAILED;
+    if (!fresh) return undefined;
     await page.waitForTimeout(1500);
-    const lines = cartLines(fresh.json as CartResponse);
-    for (const line of togglesFor(lines, ticked)) {
-      if (!(await toggleLine(page, got, line, lines))) return RESTORE_FAILED;
-    }
-    return '';
+    return cartLines(fresh.json as CartResponse);
+  };
+  try {
+    const restored = await restoreTicks(
+      read,
+      (line, lines) => toggleLine(page, got, line, lines),
+      ticked,
+    );
+    return restored ? '' : RESTORE_FAILED;
   } catch {
     return RESTORE_FAILED;
   }
@@ -328,51 +352,54 @@ async function previewCheckout(selection: CheckoutSelection): Promise<string> {
   let restoreNote = '';
   let failure: unknown;
 
-  await shopeeCaptureAll(shopeeUrl('/cart'), {
-    apiMatches: ['cart/get', 'cart/update', 'checkout/get'],
-    interact: async (page, got) => {
-      await waitForCollected(got, (c) => responsesTo(c, '/cart/get').length > 0, 30000);
-      const first = responsesTo(got, '/cart/get')[0];
-      if (!first) throw new ToolError('The cart did not load. Nothing was changed.');
-      await checkShopeeJson(first.json, 'cart/get');
-      const lines = cartLines(first.json as CartResponse);
-      const wasTicked = new Set(lines.filter((l) => l.checkout).map(lineKey));
-      const want = new Set(linesToPreview(lines, selection).map(lineKey));
-      // Give React a moment to paint the rows the payload describes.
-      await page.waitForTimeout(1500);
+  try {
+    await shopeeCaptureAll(shopeeUrl('/cart'), {
+      apiMatches: ['cart/get', 'cart/update', 'checkout/get'],
+      interact: async (page, got) => {
+        await waitForCollected(got, (c) => responsesTo(c, '/cart/get').length > 0, 30000);
+        const first = responsesTo(got, '/cart/get')[0];
+        if (!first) throw new ToolError('The cart did not load. Nothing was changed.');
+        await checkShopeeJson(first.json, 'cart/get');
+        const lines = cartLines(first.json as CartResponse);
+        const wasTicked = new Set(lines.filter((l) => l.checkout).map(lineKey));
+        const want = new Set(linesToPreview(lines, selection).map(lineKey));
+        // Give React a moment to paint the rows the payload describes.
+        await page.waitForTimeout(1500);
 
-      try {
-        for (const line of togglesFor(lines, want)) {
-          if (!(await toggleLine(page, got, line, lines))) {
-            throw new ToolError(`Could not tick "${line.name}" in the cart. Nothing was ordered.`);
+        try {
+          for (const line of togglesFor(lines, want)) {
+            if (!(await toggleLine(page, got, line, lines))) {
+              throw new ToolError(
+                `Could not tick "${line.name}" in the cart. Nothing was ordered.`,
+              );
+            }
           }
+          await page.waitForTimeout(1000);
+          assertOffCheckout(page);
+          if (!(await clickButton(page, CHECKOUT_BUTTON))) {
+            throw new ToolError(
+              'Could not find an enabled Checkout button in the cart. Nothing was ordered.',
+            );
+          }
+          await waitForCollected(got, (c) => responsesTo(c, '/checkout/get').length > 0, 30000);
+          const hit = responsesTo(got, '/checkout/get')[0];
+          if (!hit)
+            throw new ToolError('Shopee did not open its checkout page. Nothing was ordered.');
+          await checkShopeeJson(hit.json, 'checkout/get');
+          preview = checkoutPreviewFrom(hit.json as CheckoutGetResponse);
+        } catch (e) {
+          failure = e;
         }
-        await page.waitForTimeout(1000);
-        assertOffCheckout(page);
-        if (!(await clickButton(page, CHECKOUT_BUTTON))) {
-          throw new ToolError(
-            'Could not find an enabled Checkout button in the cart. Nothing was ordered.',
-          );
-        }
-        await waitForCollected(got, (c) => responsesTo(c, '/checkout/get').length > 0, 30000);
-        const hit = responsesTo(got, '/checkout/get')[0];
-        if (!hit)
-          throw new ToolError('Shopee did not open its checkout page. Nothing was ordered.');
-        await checkShopeeJson(hit.json, 'checkout/get');
-        preview = checkoutPreviewFrom(hit.json as CheckoutGetResponse);
-      } catch (e) {
-        failure = e;
-      }
-      restoreNote = await restoreSelection(page, got, wasTicked);
-    },
-  });
-
-  if (failure) {
-    if (restoreNote && failure instanceof ToolError) {
-      throw new ToolError(`${failure.message}\n${restoreNote}`);
-    }
-    throw failure;
+        restoreNote = await restoreSelection(page, got, wasTicked);
+      },
+    });
+  } catch (e) {
+    // Thrown before anything was ticked, or by the capture after the restore ran.
+    failure = e;
   }
+
+  // Whatever went wrong, a cart left with different ticks has to be said.
+  if (failure) throw restoreNote ? new NotedError(failure, restoreNote) : failure;
   if (!preview) throw new ToolError('Shopee returned no checkout data. Nothing was ordered.');
   return formatCheckoutPreview(preview, CURRENCY) + (restoreNote ? `\n${restoreNote}` : '');
 }
