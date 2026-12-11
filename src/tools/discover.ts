@@ -14,8 +14,9 @@ import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
 import { formatCount } from '../utils/format.js';
 import { SORT_MAP, flattenSearchItems, formatResults } from './search.js';
-import { READ_ONLY, limitArg, numericId, tool } from './shared.js';
-import type { SearchItem, SearchItemsResponse, SearchResult } from '../api/types.js';
+import { READ_ONLY, limitArg, numericId, productArgs, requireProductIds, tool } from './shared.js';
+import type { ProductIds } from './shared.js';
+import type { PdpResponse, SearchItem, SearchItemsResponse, SearchResult } from '../api/types.js';
 
 // ─── get_search_suggestions ──────────────────────────────────────────────────
 
@@ -245,6 +246,81 @@ async function browseCategory(catid: string, sort: CategorySort, limit: number):
   );
 }
 
+// ─── get_recommendations ─────────────────────────────────────────────────────
+
+/** The product page's recommendation feeds, which it fetches as they scroll into view. */
+const PDP_FEEDS = {
+  similar: { api: 'recommend/pdp_recommend', bundle: '', title: 'Similar products' },
+  same_shop: {
+    api: FEED_API,
+    bundle: '"bundle":"product_detail_page_ftss"',
+    title: 'More from the same shop',
+  },
+} as const;
+export type RecommendationKind = keyof typeof PDP_FEEDS;
+
+/** The `kind` feed the page fetched for this product, if it has arrived. */
+export function pdpFeed(
+  collected: CollectedResponse[],
+  kind: RecommendationKind,
+  itemId: string,
+): CollectedResponse | undefined {
+  const { api, bundle } = PDP_FEEDS[kind];
+  return collected.find(
+    (c) =>
+      c.url.includes(api) &&
+      c.postData.includes(bundle) &&
+      c.postData.includes(`"itemid":${itemId}`),
+  );
+}
+
+export function formatRecommendations(
+  kind: RecommendationKind,
+  ids: ProductIds,
+  title: string | undefined,
+  items: SearchResult[],
+): string {
+  return [
+    `🧭 **${PDP_FEEDS[kind].title}** for ${title ? `"${title}"` : `item \`${ids.itemId}\``}`,
+    `📊 Showing ${items.length}`,
+    '',
+    formatResults(items),
+  ].join('\n');
+}
+
+async function recommendations(
+  ids: ProductIds,
+  kind: RecommendationKind,
+  limit: number,
+): Promise<string> {
+  const { api } = PDP_FEEDS[kind];
+  const collected = await shopeeCaptureAll(shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`), {
+    apiMatches: ['pdp/get_pc', api],
+    interact: async (page, got) => {
+      await waitForCollected(
+        got,
+        (c) => !!pdpFeed(c, kind, ids.itemId),
+        45000,
+        () => page.mouse.wheel(0, 1500),
+      );
+    },
+  });
+  const feed = pdpFeed(collected, kind, ids.itemId);
+  if (!feed) {
+    throw new ShopeeAPIError(
+      'The product page did not load its recommendations. Check the IDs, or try again.',
+    );
+  }
+  await checkShopeeJson(feed.json, api);
+  const items = recommendItems(feed.json as RecommendResponse)
+    .filter((r) => String(r.itemid) !== ids.itemId)
+    .slice(0, limit);
+  if (!items.length)
+    return `Shopee shows no ${PDP_FEEDS[kind].title.toLowerCase()} for this product.`;
+  const pdp = collected.find((c) => c.url.includes('pdp/get_pc'))?.json as PdpResponse | undefined;
+  return formatRecommendations(kind, ids, pdp?.data?.item?.title, items);
+}
+
 export function registerDiscoverTools(server: McpServer): void {
   tool(
     server,
@@ -314,5 +390,33 @@ export function registerDiscoverTools(server: McpServer): void {
     },
     ({ categoryId, sort, limit }) =>
       cached(['category', categoryId, sort, limit], () => browseCategory(categoryId, sort, limit)),
+  );
+
+  tool(
+    server,
+    'get_recommendations',
+    {
+      description:
+        'List the products Shopee recommends on a product’s page: `similar` is the "You may also like" feed of ' +
+        'related products from any shop, `same_shop` is the "From the same shop" feed. Returns names, prices, sold ' +
+        'counts, ratings, IDs and URLs. Provide shopId + itemId, or a product URL.',
+      inputSchema: {
+        ...productArgs,
+        kind: z
+          .enum(['similar', 'same_shop'])
+          .default('similar')
+          .describe(
+            'similar: related products from any shop (default); same_shop: the seller’s other products',
+          ),
+        limit: limitArg(48, 20, 'products'),
+      },
+      annotations: READ_ONLY,
+    },
+    ({ kind, limit, ...product }) => {
+      const ids = requireProductIds(product);
+      return cached(['recommend', ids.shopId, ids.itemId, kind, limit], () =>
+        recommendations(ids, kind, limit),
+      );
+    },
   );
 }

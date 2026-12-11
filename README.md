@@ -21,6 +21,7 @@ An MCP server for **exploring Shopee** — product search, prices, reviews, shop
 | `browse_category`        | Products in a category, Shopee's recommended order or sorted by sales, newest or price, with the category's product count.                                 |
 | `get_product_detail`     | One product — price & discount, rating, sold count, stock, category, **specs**, **shipping** (fee, free-shipping threshold, ETA), **seller**, description. |
 | `get_product_variants`   | Every variant of a listing — model IDs, variant names, per-variant prices and availability. Opt into `includeStock` for exact counts.                      |
+| `get_recommendations`    | What Shopee recommends on a product's page: similar products from any shop, or more from the same shop.                                                    |
 | `get_product_reviews`    | Rating summary (star breakdown, with-media/comment counts) and pages of buyer reviews — filter by star rating, comments, or media.                         |
 | `get_shop_info`          | A seller's profile by shop ID or username — badges, rating, products, followers, chat response rate/time, join date, last active.                          |
 | `get_shop_products`      | One shop's catalogue, with sorting (popular, newest, top sales, price) & pagination.                                                                       |
@@ -39,6 +40,7 @@ Per the [MCP annotations spec](https://modelcontextprotocol.io/) — every defau
 | `browse_category`        |     ✓     |     ✓      |      –      |
 | `get_product_detail`     |     ✓     |     ✓      |      –      |
 | `get_product_variants`   |     ✓     |     ✓      |      –      |
+| `get_recommendations`    |     ✓     |     ✓      |      –      |
 | `get_product_reviews`    |     ✓     |     ✓      |      –      |
 | `get_shop_info`          |     ✓     |     ✓      |      –      |
 | `get_shop_products`      |     ✓     |     ✓      |      –      |

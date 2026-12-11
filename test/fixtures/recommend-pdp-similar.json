@@ -1,0 +1,201 @@
+{
+  "error": null,
+  "data": {
+    "total": 600,
+    "key": "you_may_also_like",
+    "units": [
+      {
+        "data_type": "item",
+        "item": {
+          "item_card_displayed_asset": {
+            "name": "Mouse Wireless ProtoArc EM15 Bluetooth 2.4G 3 Perangkat USB-A USB-C 2400 DPI Silent Hitam",
+            "shop_location": "KOTA JAKARTA BARAT"
+          },
+          "item_data": {
+            "itemid": 27923239685,
+            "shopid": 1432633614,
+            "item_card_display_price": {
+              "item_id": 27923239685,
+              "model_id": 411468390235,
+              "promotion_type": 301,
+              "promotion_id": 531384968155413,
+              "price": 25996000000,
+              "strikethrough_price": 48800000000,
+              "discount": 47,
+              "discount_text": null,
+              "hidden_price_display_text": null,
+              "recommended_shop_voucher_promotion_id": 1565808808443904,
+              "recommended_platform_voucher_promotion_id": null,
+              "recommended_shop_voucher_info": {
+                "promotion_id": 1565808808443904,
+                "voucher_code": "SVC-1565808808443904",
+                "voucher_discount": 804000000,
+                "time_info": {
+                  "start_time": 1796576400,
+                  "end_time": 1797008340,
+                  "valid_duration": null
+                },
+                "groups": ["Campaign Cofund Voucher"],
+                "min_spend": 5000000000,
+                "signature": null,
+                "signature_source": null,
+                "percentage_with_decimal": 300000
+              },
+              "recommended_platform_voucher_info": null,
+              "original_price": 48800000000,
+              "pix_discount_info": null,
+              "display_price_asset": null,
+              "model_selection_logic": 3,
+              "applied_product_promo_price": 26800000000,
+              "recommended_ads_voucher_info": null,
+              "applied_payment_channel_promotion": null,
+              "payment_channel_selection_result": null
+            },
+            "item_card_display_sold_count": {
+              "historical_sold_count": null,
+              "historical_sold_count_text": "871 terjual",
+              "monthly_sold_count_text": "83 Terjual/Bln"
+            },
+            "item_rating": {
+              "rating_star": 4.96505376344086,
+              "rating_count": [372, 2, 0, 0, 5, 365]
+            },
+            "shop_data": {
+              "shop_name": "ProtoArc Official Store",
+              "shop_icon": null,
+              "shop_location": "KOTA JAKARTA BARAT"
+            }
+          }
+        }
+      },
+      {
+        "data_type": "item",
+        "item": {
+          "item_card_displayed_asset": {
+            "name": "ProtoArc EM15 Mouse Wireless Bluetooth 2.4G 3 Perangkat USB-A USB-C 2400 DPI Ergonomis Abu",
+            "shop_location": "KOTA JAKARTA BARAT"
+          },
+          "item_data": {
+            "itemid": 28392539685,
+            "shopid": 1432633614,
+            "item_card_display_price": {
+              "item_id": 28392539685,
+              "model_id": 316468980016,
+              "promotion_type": 301,
+              "promotion_id": 531384968155413,
+              "price": 25996000000,
+              "strikethrough_price": 48800000000,
+              "discount": 47,
+              "discount_text": null,
+              "hidden_price_display_text": null,
+              "recommended_shop_voucher_promotion_id": 1565808808443904,
+              "recommended_platform_voucher_promotion_id": null,
+              "recommended_shop_voucher_info": {
+                "promotion_id": 1565808808443904,
+                "voucher_code": "SVC-1565808808443904",
+                "voucher_discount": 804000000,
+                "time_info": {
+                  "start_time": 1796576400,
+                  "end_time": 1797008340,
+                  "valid_duration": null
+                },
+                "groups": ["Campaign Cofund Voucher"],
+                "min_spend": 5000000000,
+                "signature": null,
+                "signature_source": null,
+                "percentage_with_decimal": 300000
+              },
+              "recommended_platform_voucher_info": null,
+              "original_price": 48800000000,
+              "pix_discount_info": null,
+              "display_price_asset": null,
+              "model_selection_logic": 3,
+              "applied_product_promo_price": 26800000000,
+              "recommended_ads_voucher_info": null,
+              "applied_payment_channel_promotion": null,
+              "payment_channel_selection_result": null
+            },
+            "item_card_display_sold_count": {
+              "historical_sold_count": null,
+              "historical_sold_count_text": "1RB+ terjual",
+              "monthly_sold_count_text": "202 Terjual/Bln"
+            },
+            "item_rating": {
+              "rating_star": 4.972043010752688,
+              "rating_count": [465, 0, 0, 0, 13, 452]
+            },
+            "shop_data": {
+              "shop_name": "ProtoArc Official Store",
+              "shop_icon": null,
+              "shop_location": "KOTA JAKARTA BARAT"
+            }
+          }
+        }
+      },
+      {
+        "data_type": "item",
+        "item": {
+          "item_card_displayed_asset": {
+            "name": "ProtoArc EM15 Mouse Wireless Bluetooth 2.4G 3 Perangkat USB-A USB-C 2400 DPI Silent Gem Blue",
+            "shop_location": "KOTA JAKARTA BARAT"
+          },
+          "item_data": {
+            "itemid": 48510174225,
+            "shopid": 1432633614,
+            "item_card_display_price": {
+              "item_id": 48510174225,
+              "model_id": 272934897444,
+              "promotion_type": 301,
+              "promotion_id": 531384968155413,
+              "price": 25996000000,
+              "strikethrough_price": 48800000000,
+              "discount": 47,
+              "discount_text": null,
+              "hidden_price_display_text": null,
+              "recommended_shop_voucher_promotion_id": 1565808808443904,
+              "recommended_platform_voucher_promotion_id": null,
+              "recommended_shop_voucher_info": {
+                "promotion_id": 1565808808443904,
+                "voucher_code": "SVC-1565808808443904",
+                "voucher_discount": 804000000,
+                "time_info": {
+                  "start_time": 1796576400,
+                  "end_time": 1797008340,
+                  "valid_duration": null
+                },
+                "groups": ["Campaign Cofund Voucher"],
+                "min_spend": 5000000000,
+                "signature": null,
+                "signature_source": null,
+                "percentage_with_decimal": 300000
+              },
+              "recommended_platform_voucher_info": null,
+              "original_price": 48800000000,
+              "pix_discount_info": null,
+              "display_price_asset": null,
+              "model_selection_logic": 3,
+              "applied_product_promo_price": 26800000000,
+              "recommended_ads_voucher_info": null,
+              "applied_payment_channel_promotion": null,
+              "payment_channel_selection_result": null
+            },
+            "item_card_display_sold_count": {
+              "historical_sold_count": null,
+              "historical_sold_count_text": "239 terjual",
+              "monthly_sold_count_text": "52 Terjual/Bln"
+            },
+            "item_rating": {
+              "rating_star": 4.9504950495049505,
+              "rating_count": [101, 0, 0, 2, 1, 98]
+            },
+            "shop_data": {
+              "shop_name": "ProtoArc Official Store",
+              "shop_icon": null,
+              "shop_location": "KOTA JAKARTA BARAT"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

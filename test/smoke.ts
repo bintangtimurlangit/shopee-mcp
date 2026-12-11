@@ -105,6 +105,16 @@ const CHECKS: Check[] = [
     expect: ['variant', 'Could not read product', 'Not signed in to Shopee'],
   },
   {
+    tool: 'get_recommendations',
+    args: () => ({ ...(discovered ?? PLACEHOLDER), kind: 'similar', limit: 3 }),
+    expect: ['Similar products', 'shows no similar', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_recommendations',
+    args: () => ({ ...(discovered ?? PLACEHOLDER), kind: 'same_shop', limit: 3 }),
+    expect: ['More from the same shop', 'shows no more', 'Not signed in to Shopee'],
+  },
+  {
     tool: 'get_product_reviews',
     args: () => discovered ?? PLACEHOLDER,
     expect: ['Reviews', 'Not signed in to Shopee'],

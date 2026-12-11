@@ -77,8 +77,10 @@ import {
   findCategory,
   formatCategories,
   formatCategoryListing,
+  formatRecommendations,
   formatSuggestions,
   hintFor,
+  pdpFeed,
   hintKeywords,
   recommendItems,
   trendingQueries,
@@ -2000,4 +2002,47 @@ test('formatCategoryListing: total, sort and product entries', () => {
   assert.ok(out.includes('443 products | showing 2'));
   assert.ok(out.includes('2. **Blue Switch Keyboard'));
   assert.ok(out.includes('https://shopee.co.id/product/276836305/23638688149'));
+});
+
+test('pdpFeed: tells the PDP’s two feeds apart and ignores other products', () => {
+  const item = '51221790595';
+  const post = (extra: string, itemid = item): string =>
+    `{"offset":0,"shopid":1432633614,"itemid":${itemid},"catid":100644${extra}}`;
+  const similar: CollectedResponse = {
+    url: 'https://shopee.co.id/api/v4/recommend/pdp_recommend',
+    postData: post(',"view_session_id":"x"'),
+    json: fixture('recommend-pdp-similar.json'),
+  };
+  const sameShop: CollectedResponse = {
+    url: 'https://shopee.co.id/api/v4/recommend/recommend_v2',
+    postData: post(',"bundle":"product_detail_page_ftss"'),
+    json: fixture('recommend-pdp-same-shop.json'),
+  };
+  const otherBundle: CollectedResponse = {
+    url: 'https://shopee.co.id/api/v4/recommend/recommend_v2',
+    postData: post(',"bundle":"some_other_bundle"'),
+    json: {},
+  };
+  const got = [otherBundle, similar, sameShop];
+  assert.equal(pdpFeed(got, 'similar', item), similar);
+  assert.equal(pdpFeed(got, 'same_shop', item), sameShop);
+  assert.equal(pdpFeed(got, 'similar', '1'), undefined);
+  assert.equal(pdpFeed([otherBundle], 'same_shop', item), undefined);
+});
+
+test('formatRecommendations: titled by kind, with the voucher price split out', () => {
+  const items = recommendItems(fixture<RecommendResponse>('recommend-pdp-same-shop.json'));
+  assert.equal(items.length, 3);
+  const out = formatRecommendations(
+    'same_shop',
+    { shopId: '1432633614', itemId: '51221790595' },
+    'ProtoArc EM11',
+    items,
+  );
+  assert.ok(out.startsWith('🧭 **More from the same shop** for "ProtoArc EM11"'));
+  assert.ok(out.includes('3. **ProtoArc EM18 Mouse Ultra Tipis'));
+  // The card's price has a shop voucher folded in; the entry shows both.
+  assert.ok(out.includes('Rp304.920 | 🎟 Rp295.772 with shop voucher'));
+  const similar = formatRecommendations('similar', { shopId: '1', itemId: '2' }, undefined, items);
+  assert.ok(similar.startsWith('🧭 **Similar products** for item `2`'));
 });
