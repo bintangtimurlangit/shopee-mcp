@@ -100,7 +100,21 @@ async function createContext(headless: boolean): Promise<BrowserContext> {
  * `headless` overrides the env default (the login flow forces a visible window).
  */
 export async function getContext(headless: boolean = HEADLESS): Promise<BrowserContext> {
-  if (!contextPromise) contextPromise = createContext(headless);
+  if (!contextPromise) {
+    // Forget a failed launch (profile locked by `npm run login`, no licence key)
+    // and a closed window, so the next call relaunches instead of replaying the
+    // same error until the server restarts.
+    const forget = (): void => {
+      contextPromise = null;
+    };
+    contextPromise = createContext(headless).then(
+      (ctx) => ctx.on('close', forget),
+      (err: unknown) => {
+        forget();
+        throw err;
+      },
+    );
+  }
   return contextPromise;
 }
 
@@ -161,6 +175,9 @@ export async function captureJson<T>(pageUrl: string, opts: CaptureOptions): Pro
       },
       { timeout: timeoutMs },
     );
+    // If goto throws, nothing awaits `matched`; unhandled, its later timeout
+    // would take the whole server down.
+    matched.catch(() => {});
 
     await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
 
@@ -209,6 +226,7 @@ export async function captureWithSelections<P, S>(
       (r: Response) => r.url().includes('/api/v4/') && r.url().includes(opts.apiMatch),
       { timeout: timeoutMs },
     );
+    matched.catch(() => {});
     await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
     const primary = (await (await matched).json()) as P;
 
@@ -380,8 +398,10 @@ export async function warm(): Promise<void> {
 export async function isLoggedIn(): Promise<boolean> {
   const ctx = await getContext();
   const cookies = await ctx.cookies(BASE_URL);
-  // Shopee sets SPC_U (user id) and SPC_EC (encrypted session) once authenticated.
-  return cookies.some((c) => (c.name === 'SPC_U' || c.name === 'SPC_EC') && c.value.length > 4);
+  // SPC_U (user id) is set only once sign-in completes, and persists. SPC_EC can
+  // appear mid-sign-in and is a session cookie, so it would report a login the
+  // saved profile does not have after a restart.
+  return cookies.some((c) => c.name === 'SPC_U' && c.value.length > 4);
 }
 
 /** Cleanly close the browser (used on shutdown / after login). */
