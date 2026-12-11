@@ -25,6 +25,59 @@ export class ShopeeAuthRequiredError extends ShopeeAPIError {
   }
 }
 
+// ─── Backing off ──────────────────────────────────────────────────────────────
+//
+// Once the anti-bot gate has fired, every further page load is another strike
+// against the same account and IP. So stop calling for a while instead of
+// letting a client retry its way into a longer block.
+
+const COOLDOWN_MS = cooldownMsFrom(process.env.SHOPEE_ANTIBOT_COOLDOWN_MS);
+// A silently dropped request looks like a timeout; this many in a row is a block.
+const TIMEOUTS_BEFORE_COOLDOWN = 3;
+let cooldownUntil = 0;
+let timeoutsInARow = 0;
+
+/** SHOPEE_ANTIBOT_COOLDOWN_MS: unset or invalid means 3 minutes, 0 disables the pause. */
+export function cooldownMsFrom(raw: string | undefined): number {
+  const ms = raw?.trim() ? Number(raw) : NaN;
+  return Number.isFinite(ms) && ms >= 0 ? ms : 3 * 60 * 1000;
+}
+
+function startCooldown(): void {
+  timeoutsInARow = 0;
+  cooldownUntil = Date.now() + COOLDOWN_MS;
+}
+
+/** Lift the pause early, e.g. once the person has solved the captcha. */
+export function resetCooldown(): void {
+  timeoutsInARow = 0;
+  cooldownUntil = 0;
+}
+
+/** Refuse to load another Shopee page while a cooldown is running. */
+export function assertNotCoolingDown(): void {
+  const left = cooldownUntil - Date.now();
+  if (left <= 0) return;
+  const at = new Date(cooldownUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  throw new ShopeeAPIError(
+    `Paused after Shopee's anti-bot check fired; retrying now would only prolong the block. ` +
+      `Try again in ${Math.ceil(left / 60000)} min (after ${at}). If Shopee is showing a captcha, ` +
+      'run `npm run login` and complete it in the browser window first.',
+  );
+}
+
+// Account writes get a little air between them: a burst of adds, likes and
+// claims a second apart is not something a person does.
+let nextWriteAt = 0;
+
+/** Wait until this write's turn, `minMs` plus up to `jitterMs` after the previous one's. */
+export async function spaceWrites(minMs = 2000, jitterMs = 2000): Promise<void> {
+  const wait = nextWriteAt - Date.now();
+  // Reserved before waiting, so overlapping calls queue up rather than share a slot.
+  nextWriteAt = Math.max(Date.now(), nextWriteAt) + minMs + Math.random() * jitterMs;
+  if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+}
+
 /** Throw if a Shopee JSON envelope (`{error, error_msg}`) reports a failure. */
 export async function checkShopeeJson(
   json: unknown,
@@ -37,6 +90,7 @@ export async function checkShopeeJson(
     // Signed out, the gate wants a login. Signed in, it wants a captcha solved,
     // and telling that user to "log in" sends them in a circle.
     if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
+    startCooldown();
     throw new ShopeeAPIError(
       `Shopee's anti-bot check wants a captcha solved (error ${ANTIBOT_ERROR}, ${apiMatch}). ` +
         'Run `npm run login`, complete the verification in the browser window, then retry.',
@@ -78,6 +132,7 @@ export async function shopeeCapture<T>(
   // Cheap cookie check before spending the capture budget. Without it a signed-out
   // user waits for a full timeout only to be told to log in — long enough that MCP
   // clients abandon the request first and show their own "request timed out".
+  assertNotCoolingDown();
   if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
 
   const deadline = Date.now() + TOTAL_BUDGET_MS;
@@ -88,6 +143,7 @@ export async function shopeeCapture<T>(
         timeoutMs: Math.min(timeoutMs, deadline - Date.now()),
       })) as T;
       await checkShopeeJson(json, apiMatch, checkLogin);
+      timeoutsInARow = 0;
       return json;
     } catch (e) {
       if (e instanceof ShopeeAPIError) throw e;
@@ -100,7 +156,11 @@ export async function shopeeCapture<T>(
       // reporting "not logged in" so we don't misdiagnose a one-off hiccup — unless
       // the session lapsed mid-request, in which case retrying only burns the budget.
       const canRetry = attempt === 1 && deadline - Date.now() >= MIN_RETRY_MS;
-      if (!canRetry || !(await checkLogin())) throw new ShopeeAuthRequiredError();
+      if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
+      if (!canRetry) {
+        if (++timeoutsInARow >= TIMEOUTS_BEFORE_COOLDOWN) startCooldown();
+        throw new ShopeeAuthRequiredError();
+      }
     }
   }
 }
@@ -114,6 +174,7 @@ export async function shopeeCaptureAll(
   pageUrl: string,
   opts: CollectOptions,
 ): Promise<CollectedResponse[]> {
+  assertNotCoolingDown();
   await requireLogin();
   const collected = await captureAll(pageUrl, opts);
   for (const c of collected) {

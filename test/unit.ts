@@ -5,7 +5,7 @@
  * Run with: npm run test:unit
  */
 import assert from 'node:assert/strict';
-import { mock, test } from 'node:test';
+import { afterEach, mock, test } from 'node:test';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { flattenSearchItems } from '../src/tools/search.js';
@@ -43,7 +43,14 @@ import {
   requireLogin,
   ShopeeAPIError,
   ShopeeAuthRequiredError,
+  assertNotCoolingDown,
+  cooldownMsFrom,
+  resetCooldown,
+  spaceWrites,
 } from '../src/api/client.js';
+
+// The anti-bot pause is module state; one test tripping it must not block the next.
+afterEach(resetCooldown);
 import { cached } from '../src/utils/cache.js';
 import { regionFor, clickButton, exactly } from '../src/browser/session.js';
 import { idleMsFrom, idleTimer } from '../src/browser/idle.js';
@@ -1412,5 +1419,99 @@ test('the server exits when the client closes its stdin', { timeout: 15000 }, as
     assert.equal(code, 0);
   } finally {
     server.kill('SIGKILL');
+  }
+});
+
+// ─── backing off ─────────────────────────────────────────────────────────────
+
+test('cooldownMsFrom: three minutes by default, 0 disables', () => {
+  assert.equal(cooldownMsFrom(undefined), 180000);
+  assert.equal(cooldownMsFrom('never'), 180000);
+  assert.equal(cooldownMsFrom('0'), 0);
+  assert.equal(cooldownMsFrom('600000'), 600000);
+});
+
+test('an anti-bot rejection pauses every later call until the cooldown ends', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  try {
+    let loads = 0;
+    const opts = {
+      capture: async () => (++loads === 1 ? { error: 90309999 } : { error: 0 }),
+      checkLogin: loggedIn,
+    };
+    await assert.rejects(() => shopeeCapture('https://x', 'pdp', opts), /captcha/);
+
+    await assert.rejects(
+      () => shopeeCapture('https://x', 'pdp', opts),
+      /Try again in 3 min \(after /,
+    );
+    assert.equal(loads, 1, 'the paused call never reached Shopee');
+
+    mock.timers.tick(120001);
+    assert.throws(assertNotCoolingDown, /Try again in 1 min/);
+    mock.timers.tick(60000);
+    assert.deepEqual(await shopeeCapture('https://x', 'pdp', opts), { error: 0 });
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a signed-out anti-bot rejection asks for a login and starts no pause', async () => {
+  const opts = { capture: async () => ({ error: 90309999 }), checkLogin: loggedIn };
+  await assert.rejects(
+    () => checkShopeeJson({ error: 90309999 }, 'pdp', async () => false),
+    ShopeeAuthRequiredError,
+  );
+  assert.doesNotThrow(assertNotCoolingDown);
+  await assert.rejects(() => shopeeCapture('https://x', 'pdp', opts), /captcha/);
+});
+
+test('three timed-out calls in a row start the pause; a success in between does not', async () => {
+  let healthy = false;
+  let loads = 0;
+  const opts = {
+    capture: async () => {
+      loads++;
+      if (!healthy) throw new Error('Timeout 60000ms exceeded');
+      return { error: 0 };
+    },
+    checkLogin: loggedIn,
+  };
+  const timeOut = () => assert.rejects(() => shopeeCapture('https://x', 'pdp', opts));
+
+  await timeOut();
+  await timeOut();
+  healthy = true;
+  await shopeeCapture('https://x', 'pdp', opts);
+  healthy = false;
+  await timeOut();
+  await timeOut();
+  assert.doesNotThrow(assertNotCoolingDown, 'the success reset the count');
+
+  await timeOut();
+  loads = 0;
+  await assert.rejects(() => shopeeCapture('https://x', 'pdp', opts), /Paused after/);
+  assert.equal(loads, 0);
+});
+
+test('spaceWrites: the first write goes at once, later ones queue a gap apart', async () => {
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10 ** 12 });
+  try {
+    const done: string[] = [];
+    await spaceWrites(2000, 0);
+    void spaceWrites(2000, 0).then(() => done.push('second'));
+    void spaceWrites(2000, 0).then(() => done.push('third'));
+
+    mock.timers.tick(1999);
+    await Promise.resolve();
+    assert.deepEqual(done, []);
+    mock.timers.tick(1);
+    await new Promise(setImmediate);
+    assert.deepEqual(done, ['second']);
+    mock.timers.tick(2000);
+    await new Promise(setImmediate);
+    assert.deepEqual(done, ['second', 'third']);
+  } finally {
+    mock.timers.reset();
   }
 });
