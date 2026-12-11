@@ -69,6 +69,16 @@ const CHECKS: Check[] = [
     },
   },
   {
+    tool: 'get_search_suggestions',
+    args: { query: 'mouse wirel' },
+    expect: ['Search suggestions', 'No suggestions', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_search_suggestions',
+    args: {},
+    expect: ['Trending searches', 'Not signed in to Shopee'],
+  },
+  {
     tool: 'get_product_detail',
     args: () => discovered ?? PLACEHOLDER,
     expect: ['Price:', 'Could not read product', 'Not signed in to Shopee'],

@@ -13,31 +13,33 @@ An MCP server for **exploring Shopee** — product search, prices, reviews, shop
 
 ## Tools
 
-| Tool                   | What it returns                                                                                                                                            |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `search_products`      | Keyword search with sorting, **filters** (price range, min rating, seller location, Shopee Mall only) & pagination — prices, sold counts, IDs, URLs.       |
-| `get_product_detail`   | One product — price & discount, rating, sold count, stock, category, **specs**, **shipping** (fee, free-shipping threshold, ETA), **seller**, description. |
-| `get_product_variants` | Every variant of a listing — model IDs, variant names, per-variant prices and availability. Opt into `includeStock` for exact counts.                      |
-| `get_product_reviews`  | Rating summary (star breakdown, with-media/comment counts) and pages of buyer reviews — filter by star rating, comments, or media.                         |
-| `get_shop_info`        | A seller's profile by shop ID or username — badges, rating, products, followers, chat response rate/time, join date, last active.                          |
-| `get_shop_products`    | One shop's catalogue, with sorting (popular, newest, top sales, price) & pagination.                                                                       |
-| `get_flash_sale`       | The current Flash Sale — session window, upcoming sessions, and deals with flash vs. original price and how much stock is claimed.                         |
-| `check_login_status`   | Whether the saved browser session is logged into Shopee — check this first instead of waiting on a slow failure.                                           |
+| Tool                     | What it returns                                                                                                                                            |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `search_products`        | Keyword search with sorting, **filters** (price range, min rating, seller location, Shopee Mall only) & pagination — prices, sold counts, IDs, URLs.       |
+| `get_search_suggestions` | Completions for a partial query, as Shopee's search box offers them, or the searches trending now.                                                         |
+| `get_product_detail`     | One product — price & discount, rating, sold count, stock, category, **specs**, **shipping** (fee, free-shipping threshold, ETA), **seller**, description. |
+| `get_product_variants`   | Every variant of a listing — model IDs, variant names, per-variant prices and availability. Opt into `includeStock` for exact counts.                      |
+| `get_product_reviews`    | Rating summary (star breakdown, with-media/comment counts) and pages of buyer reviews — filter by star rating, comments, or media.                         |
+| `get_shop_info`          | A seller's profile by shop ID or username — badges, rating, products, followers, chat response rate/time, join date, last active.                          |
+| `get_shop_products`      | One shop's catalogue, with sorting (popular, newest, top sales, price) & pagination.                                                                       |
+| `get_flash_sale`         | The current Flash Sale — session window, upcoming sessions, and deals with flash vs. original price and how much stock is claimed.                         |
+| `check_login_status`     | Whether the saved browser session is logged into Shopee — check this first instead of waiting on a slow failure.                                           |
 
 ### Tool annotations
 
 Per the [MCP annotations spec](https://modelcontextprotocol.io/) — every default tool is read-only, with no side effects.
 
-| Tool                   | Read-only | Idempotent | Destructive |
-| ---------------------- | :-------: | :--------: | :---------: |
-| `search_products`      |     ✓     |     ✓      |      –      |
-| `get_product_detail`   |     ✓     |     ✓      |      –      |
-| `get_product_variants` |     ✓     |     ✓      |      –      |
-| `get_product_reviews`  |     ✓     |     ✓      |      –      |
-| `get_shop_info`        |     ✓     |     ✓      |      –      |
-| `get_shop_products`    |     ✓     |     ✓      |      –      |
-| `get_flash_sale`       |     ✓     |     –      |      –      |
-| `check_login_status`   |     ✓     |     ✓      |      –      |
+| Tool                     | Read-only | Idempotent | Destructive |
+| ------------------------ | :-------: | :--------: | :---------: |
+| `search_products`        |     ✓     |     ✓      |      –      |
+| `get_search_suggestions` |     ✓     |     ✓      |      –      |
+| `get_product_detail`     |     ✓     |     ✓      |      –      |
+| `get_product_variants`   |     ✓     |     ✓      |      –      |
+| `get_product_reviews`    |     ✓     |     ✓      |      –      |
+| `get_shop_info`          |     ✓     |     ✓      |      –      |
+| `get_shop_products`      |     ✓     |     ✓      |      –      |
+| `get_flash_sale`         |     ✓     |     –      |      –      |
+| `check_login_status`     |     ✓     |     ✓      |      –      |
 
 ## Account mode (experimental)
 

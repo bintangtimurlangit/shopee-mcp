@@ -72,6 +72,15 @@ import { parseLockTarget } from '../src/profile-lock.js';
 import { nodeCheck, displayCheck, cacheCheck, formatReport } from '../src/doctor.js';
 import { staleBuilds, cacheRoot } from '../src/browser-cache.js';
 import { pollUntil } from '../src/tools/status.js';
+import {
+  formatSuggestions,
+  hintFor,
+  hintKeywords,
+  trendingQueries,
+} from '../src/tools/discover.js';
+import type { SearchHintResponse, TrendingResponse } from '../src/tools/discover.js';
+import type { CollectedResponse } from '../src/browser/session.js';
+import { readFileSync } from 'node:fs';
 
 // The anti-bot pause is module state; one test tripping it must not block the next.
 afterEach(resetCooldown);
@@ -1886,4 +1895,47 @@ test('pollUntil: resolves on success, times out, and stops on abort', async () =
   const ac = new AbortController();
   ac.abort();
   assert.equal(await pollUntil(async () => true, { timeoutMs: 1000, signal: ac.signal }), false);
+});
+
+// ─── Fixtures captured from live Shopee (test/fixtures, trimmed) ────────────
+
+const fixture = <T>(name: string): T =>
+  JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8')) as T;
+
+test('hintKeywords: completions in Shopee’s order', () => {
+  const list = hintKeywords(fixture<SearchHintResponse>('search-hint.json'));
+  assert.equal(list[0], 'mouse wireless');
+  assert.ok(list.includes('mouse wireless silent click'));
+  assert.equal(new Set(list).size, list.length);
+});
+
+test('hintKeywords and trendingQueries: drop blanks and duplicates', () => {
+  assert.deepEqual(
+    hintKeywords({ keywords: [{ keyword: ' a ' }, { keyword: '' }, { keyword: 'a' }] }),
+    ['a'],
+  );
+  assert.deepEqual(trendingQueries({ data: null }), []);
+});
+
+test('trendingQueries: reads data.queries[].text', () => {
+  const list = trendingQueries(fixture<TrendingResponse>('search-suggestion-popsearch.json'));
+  assert.equal(list[0], 'Airpods 5');
+  assert.equal(list.length, 8);
+});
+
+test('hintFor: picks the response for the whole query, not a keystroke prefix', () => {
+  const at = (keyword: string): CollectedResponse => ({
+    url: `https://shopee.co.id/api/v4/search/search_hint?keyword=${encodeURIComponent(keyword)}&search_type=0`,
+    postData: '',
+    json: { keywords: [{ keyword }] },
+  });
+  const got = [at('m'), at('mouse'), at('mouse wirel')];
+  assert.equal(hintFor(got, 'mouse wirel'), got[2]);
+  assert.equal(hintFor(got, 'mouse w'), undefined);
+});
+
+test('formatSuggestions: numbered list pointing at search_products', () => {
+  const out = formatSuggestions('🔥 Trending', ['Airpods 5', 'DJI Pocket 4']);
+  assert.ok(out.includes('1. Airpods 5\n2. DJI Pocket 4'));
+  assert.ok(out.includes('search_products'));
 });

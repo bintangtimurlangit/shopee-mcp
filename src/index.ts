@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { registerSearchTools } from './tools/search.js';
+import { registerDiscoverTools } from './tools/discover.js';
 import { registerProductTools } from './tools/product.js';
 import { registerVariantTools } from './tools/variants.js';
 import { registerStatusTools } from './tools/status.js';
@@ -39,6 +40,7 @@ async function main() {
   // session (see src/browser/session.ts) — sign in once with the `login`
   // tool or `shopee-mcp login`.
   registerSearchTools(server);
+  registerDiscoverTools(server);
   registerProductTools(server);
   registerVariantTools(server);
   registerReviewTools(server);
