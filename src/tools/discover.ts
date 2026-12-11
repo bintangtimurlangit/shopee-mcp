@@ -291,7 +291,8 @@ async function recommendations(
     shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`),
     {
       apiMatches: ['pdp/get_pc', api],
-      until: { done: (c) => c.some(isFeed), timeoutMs: 45000, scrollPx: 1200 },
+      // Scrolled faster, the page skips past the lazy feed and stops at the footer.
+      until: { done: (c) => c.some(isFeed), timeoutMs: 45000, scrollPx: 1200, intervalMs: 1500 },
       interact: async (_page, got) => ({
         feed: await collectedJson<RecommendResponse>(got, isFeed, {
           orThrow: new ShopeeAPIError(

@@ -252,6 +252,8 @@ export interface CollectOptions<T> {
     done: (collected: CollectedResponse[]) => boolean;
     timeoutMs: number;
     scrollPx?: number;
+    /** Time between scrolls (default 500ms). */
+    intervalMs?: number;
   };
   /**
    * Runs after navigation (and `until`), under the page lock, while responses
@@ -300,18 +302,18 @@ export async function captureAll<T>(
       const { until } = opts;
       if (until) {
         const px = until.scrollPx;
-        await waitForCollected(
-          collected,
-          until.done,
-          until.timeoutMs,
-          px === undefined
-            ? undefined
-            : async () => {
-                // Wheel events scroll whatever is under the pointer, so keep it over the page.
-                await page.mouse.move(683, 400);
-                await page.mouse.wheel(0, px);
-              },
-        );
+        await pollUntil(() => until.done(collected), {
+          timeoutMs: until.timeoutMs,
+          intervalMs: until.intervalMs,
+          onTick:
+            px === undefined
+              ? undefined
+              : async () => {
+                  // Wheel events scroll whatever is under the pointer, so keep it over the page.
+                  await page.mouse.move(683, 400);
+                  await page.mouse.wheel(0, px);
+                },
+        });
       }
       const value = await opts.interact(page, collected);
       await Promise.all(pending);
