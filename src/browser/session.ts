@@ -4,6 +4,13 @@ import path from 'node:path';
 import { idleMsFrom, idleTimer } from './idle.js';
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
+// cloakbrowser is pinned to 0.6.x because 0.7+ needs a license key on every
+// launch; its "Update available" notice would steer users onto that.
+const warn = console.warn.bind(console);
+console.warn = (...args: unknown[]) => {
+  if (!String(args[0]).startsWith('[cloakbrowser] Update available')) warn(...args);
+};
+
 // ─── Configuration ────────────────────────────────────────────────────────────
 
 export const DOMAIN = process.env.SHOPEE_DOMAIN || 'shopee.co.id';

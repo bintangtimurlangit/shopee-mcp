@@ -28,6 +28,7 @@ Not installed globally? Run any command as: npx -y @bintangtimurlangit/shopee-mc
 With an MCP client running, ask your agent to log in instead: it uses the server's own window.`;
 
 async function install(prune: boolean): Promise<void> {
+  await import('./browser/session.js'); // installs the update-notice filter
   const { binaryInfo, ensureBinary } = await import('cloakbrowser');
   const info = binaryInfo();
   if (info.installed) {
