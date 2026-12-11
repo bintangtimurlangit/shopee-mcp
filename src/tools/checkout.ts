@@ -20,6 +20,7 @@ import { registerAccountTool } from '../account-mode.js';
 import { ToolError } from '../utils/errors.js';
 import { formatPrice } from '../utils/format.js';
 import { numericId, tool } from './shared.js';
+import { lineUpdates, rowOf, useControl } from './cart.js';
 import type { CartItem, CartResponse } from './cart.js';
 
 // ─── Choosing and ticking cart lines ─────────────────────────────────────────
@@ -74,8 +75,15 @@ const CHECKOUT_BUTTON = '^(check ?out|結帳|结账|去買單|去买单)( ?\\(\\
 
 const responsesTo = (got: CollectedResponse[], path: string): CollectedResponse[] =>
   got.filter((c) => new URL(c.url).pathname.endsWith(path));
-const selectionUpdates = (got: CollectedResponse[]): number =>
-  responsesTo(got, '/cart/update').filter((c) => /"action_type":4\b/.test(c.postData)).length;
+
+/** Accepted cart/update calls that left this line's checkbox in the `ticked` state. */
+export const selectionUpdates = (
+  got: CollectedResponse[],
+  line: CartItem,
+  ticked: boolean,
+): number =>
+  lineUpdates(got, line, '4').filter((e) => e.checkout === undefined || e.checkout === ticked)
+    .length;
 
 /** Every click in this module goes through here, so none can land on the checkout page. */
 function assertOffCheckout(page: Page): void {
@@ -84,32 +92,20 @@ function assertOffCheckout(page: Page): void {
   }
 }
 
-/** Click one line's own checkbox and wait for the cart/update it fires. */
-async function toggleLine(page: Page, got: CollectedResponse[], line: CartItem): Promise<boolean> {
+/** Click one line's own checkbox and wait for the cart/update that confirms it. */
+async function toggleLine(
+  page: Page,
+  got: CollectedResponse[],
+  line: CartItem,
+  lines: CartItem[],
+): Promise<boolean> {
   assertOffCheckout(page);
-  const before = selectionUpdates(got);
-  const clicked = await page.evaluate(
-    ({ shopid, itemid, variant }) => {
-      const links = Array.from(document.querySelectorAll('a')).filter((a) =>
-        (a.getAttribute('href') || '').includes(`i.${shopid}.${itemid}`),
-      );
-      for (const link of links) {
-        // The line's row is the nearest ancestor holding a checkbox; the shop's
-        // own checkbox sits higher up, outside it.
-        let row: HTMLElement | null = link.parentElement;
-        while (row && !row.querySelector('input[type="checkbox"]')) row = row.parentElement;
-        if (!row) continue;
-        if (variant && !(row.textContent || '').includes(variant)) continue;
-        const boxes = row.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
-        if (boxes.length !== 1 || boxes[0].disabled) return false;
-        boxes[0].click();
-        return true;
-      }
-      return false;
-    },
-    { shopid: line.shopid, itemid: line.itemid, variant: line.model_name || '' },
+  const want = !line.checkout;
+  const before = selectionUpdates(got, line, want);
+  const { clicked } = await useControl(page, { line: rowOf(line, lines), act: 'click' });
+  return (
+    clicked && (await waitForCollected(got, (c) => selectionUpdates(c, line, want) > before, 12000))
   );
-  return clicked && (await waitForCollected(got, (c) => selectionUpdates(c) > before, 12000));
 }
 
 const RESTORE_FAILED =
@@ -128,8 +124,9 @@ async function restoreSelection(
     const fresh = responsesTo(got, '/cart/get')[seen];
     if (!fresh) return RESTORE_FAILED;
     await page.waitForTimeout(1500);
-    for (const line of togglesFor(cartLines(fresh.json as CartResponse), ticked)) {
-      if (!(await toggleLine(page, got, line))) return RESTORE_FAILED;
+    const lines = cartLines(fresh.json as CartResponse);
+    for (const line of togglesFor(lines, ticked)) {
+      if (!(await toggleLine(page, got, line, lines))) return RESTORE_FAILED;
     }
     return '';
   } catch {
@@ -346,7 +343,7 @@ async function previewCheckout(selection: CheckoutSelection): Promise<string> {
 
       try {
         for (const line of togglesFor(lines, want)) {
-          if (!(await toggleLine(page, got, line))) {
+          if (!(await toggleLine(page, got, line, lines))) {
             throw new ToolError(`Could not tick "${line.name}" in the cart. Nothing was ordered.`);
           }
         }

@@ -37,7 +37,16 @@ import { ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
 import { formatDuration, formatShop, formatShopResult } from '../src/tools/shop.js';
 import { collectFlashItems, flashStockText } from '../src/tools/flashsale.js';
-import { formatCart, modelOptionLabels, pickModel, findCartItem } from '../src/tools/cart.js';
+import {
+  formatCart,
+  modelOptionLabels,
+  pickModel,
+  findCartItem,
+  findControl,
+  lineUpdates,
+  rowOf,
+} from '../src/tools/cart.js';
+import type { ControlQuery } from '../src/tools/cart.js';
 import {
   humanizeLabel,
   collectOrders,
@@ -98,6 +107,7 @@ import {
   formatCheckoutPreview,
   lineKey,
   linesToPreview,
+  selectionUpdates,
   togglesFor,
 } from '../src/tools/checkout.js';
 import type { CartItem } from '../src/tools/cart.js';
@@ -2182,4 +2192,179 @@ test('checkoutPreviewFrom: falls back to the named totals, reads coins and vouch
   assert.ok(out.includes('🪙 50 Shopee Coins applied'));
   assert.ok(out.includes('would not accept this order'));
   assert.ok(!out.includes('damage protection'));
+});
+
+// ─── cart rows ───────────────────────────────────────────────────────────────
+
+// findControl runs in the page; here it runs against a stand-in for the cart's DOM.
+class FakeEl {
+  parentElement: FakeEl | null = null;
+  clicks = 0;
+  disabled = false;
+  constructor(
+    readonly tag: string,
+    readonly attrs: Record<string, string> = {},
+    readonly kids: Array<FakeEl | string> = [],
+  ) {
+    for (const k of kids) if (k instanceof FakeEl) k.parentElement = this;
+  }
+  get textContent(): string {
+    return this.kids.map((k) => (typeof k === 'string' ? k : k.textContent)).join('');
+  }
+  get value(): string {
+    return this.attrs.value ?? '';
+  }
+  getAttribute(name: string): string | null {
+    return this.attrs[name] ?? null;
+  }
+  click(): void {
+    this.clicks++;
+  }
+  querySelectorAll(selector: string): FakeEl[] {
+    const els = this.kids.filter((k) => k instanceof FakeEl);
+    return els.flatMap((k) => [
+      ...(selector === '*' ||
+      (selector === 'input[type="checkbox"]'
+        ? k.tag === 'input' && k.attrs.type === 'checkbox'
+        : k.tag === selector)
+        ? [k]
+        : []),
+      ...k.querySelectorAll(selector),
+    ]);
+  }
+  querySelector(selector: string): FakeEl | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+function fakeCartRow(href: string, title: string, variant: string, quantity = 1) {
+  const box = new FakeEl('input', { type: 'checkbox' });
+  const del = new FakeEl('button', {}, ['Hapus']);
+  const plus = new FakeEl('button', { 'aria-label': 'Increase' });
+  const row = new FakeEl('div', {}, [
+    new FakeEl('div', {}, [box]),
+    new FakeEl('a', { href }, [new FakeEl('img')]),
+    new FakeEl('div', {}, [new FakeEl('a', { href }, [title])]),
+    ...(variant
+      ? [new FakeEl('div', {}, ['Variations:', new FakeEl('span', {}, [` ${variant}`])])]
+      : []),
+    new FakeEl('div', {}, [
+      new FakeEl('button', { 'aria-label': 'Decrease' }),
+      new FakeEl('input', { value: String(quantity) }),
+      plus,
+    ]),
+    del,
+  ]);
+  return { row, box, del, plus };
+}
+
+function inFakeCart(rows: FakeEl[], query: ControlQuery) {
+  const g = globalThis as { document?: unknown };
+  // The shop's own checkbox sits above its rows, as on the real page.
+  const body = new FakeEl('body', {}, [
+    new FakeEl('section', {}, [new FakeEl('input', { type: 'checkbox' }), ...rows]),
+  ]);
+  g.document = { body, querySelectorAll: (s: string) => body.querySelectorAll(s) };
+  try {
+    return findControl(query);
+  } finally {
+    delete g.document;
+  }
+}
+
+const DELETE = '^(delete|hapus)$';
+
+test('cart rows: a variant acts on its own row, not one whose text merely contains it', () => {
+  // "L" is inside "XL" and inside the title; the XL row comes first.
+  const xl = fakeCartRow('/Kaos-Polos-L-i.9.77?x=1', 'Kaos Polos L', 'Hitam,XL');
+  const l = fakeCartRow('/Kaos-Polos-L-i.9.77?x=1', 'Kaos Polos L', 'L');
+  const line = { shopid: 9, itemid: 77, variant: 'L' };
+  const hit = inFakeCart([xl.row, l.row], { line, control: DELETE, act: 'click' });
+  assert.deepEqual(hit, { rows: 1, clicked: true, value: null });
+  assert.deepEqual([xl.del.clicks, l.del.clicks], [0, 1]);
+
+  inFakeCart([xl.row, l.row], { line: { ...line, variant: 'Hitam,XL' }, act: 'click' });
+  assert.deepEqual([xl.box.clicks, l.box.clicks], [1, 0]);
+});
+
+test('cart rows: nothing is clicked unless exactly one row matches', () => {
+  const a = fakeCartRow('/Kaos-i.9.77', 'Kaos', 'Merah');
+  const b = fakeCartRow('/Kaos-i.9.77', 'Kaos', 'Biru');
+  const line = { shopid: 9, itemid: 77, variant: '' };
+  const two = inFakeCart([a.row, b.row], { line, control: DELETE, act: 'click' });
+  assert.deepEqual(two, { rows: 2, clicked: false, value: null });
+  const none = inFakeCart([a.row, b.row], {
+    line: { ...line, variant: 'Hijau' },
+    control: DELETE,
+    act: 'click',
+  });
+  assert.equal(none.rows, 0);
+  assert.deepEqual([a.del.clicks, b.del.clicks, a.box.clicks, b.box.clicks], [0, 0, 0, 0]);
+});
+
+test('cart rows: an item ID that starts another item ID does not match its row', () => {
+  const long = fakeCartRow('/Topi-i.9.771', 'Topi', '');
+  const short = fakeCartRow('/Kaos-i.9.77', 'Kaos', '');
+  const line = { shopid: 9, itemid: 77, variant: '' };
+  assert.equal(inFakeCart([long.row, short.row], { line, control: DELETE, act: 'click' }).rows, 1);
+  assert.deepEqual([long.del.clicks, short.del.clicks], [0, 1]);
+  assert.equal(inFakeCart([long.row], { line, control: DELETE, act: 'click' }).rows, 0);
+});
+
+test('cart rows: reads the quantity box beside a button, and leaves a disabled one alone', () => {
+  const only = fakeCartRow('/Kaos-i.9.77', 'Kaos', '', 3);
+  assert.equal(inFakeCart([only.row], { control: '^increase$', act: 'read' }).value, '3');
+  only.plus.disabled = true;
+  const line = { shopid: 9, itemid: 77, variant: '' };
+  const hit = inFakeCart([only.row], { line, control: '^increase$', act: 'click' });
+  assert.deepEqual([hit.clicked, only.plus.clicks], [false, 0]);
+});
+
+test('rowOf: the variation label is only needed when the item is in the cart twice', () => {
+  const red = cartLine({ itemid: 2, modelid: 200, model_name: 'Red' });
+  const blue = cartLine({ itemid: 2, modelid: 201, model_name: 'Blue' });
+  const hub = cartLine({ itemid: 1, model_name: 'Grey' });
+  assert.equal(rowOf(red, [hub, red, blue]).variant, 'Red');
+  assert.equal(rowOf(hub, [hub, red, blue]).variant, '');
+});
+
+const cartUpdate = (body: object, json: object = { error: 0 }): CollectedResponse => ({
+  url: 'https://x/api/v4/cart/update',
+  postData: JSON.stringify(body),
+  json,
+});
+const briefs = (actionType: number, ...items: object[]): object => ({
+  action_type: actionType,
+  updated_shop_order_ids: [{ shopid: 10, item_briefs: items }],
+});
+
+test('lineUpdates: counts only accepted updates to this exact item and variant', () => {
+  const line = { itemid: 77, modelid: 5 };
+  const got = [
+    cartUpdate(briefs(2, { itemid: 77, modelid: 5 })),
+    cartUpdate(briefs(2, { itemid: 77, modelid: 6 })), // the other variant's row was clicked
+    cartUpdate(briefs(2, { itemid: 771, modelid: 5 })),
+    cartUpdate(briefs(2, { itemid: 77, modelid: 55 })),
+    cartUpdate(briefs(1, { itemid: 77, modelid: 5 }), { error: 5, error_msg: 'limit' }),
+    cartUpdate(briefs(4, { itemid: 77, modelid: 5 })),
+    { url: 'https://x/api/v4/cart/update', postData: 'not json "action_type":2', json: {} },
+  ];
+  assert.equal(lineUpdates(got, line, '12').length, 1);
+  assert.equal(lineUpdates(got, { itemid: 77 }, '12').length, 3, 'no variant: the item is enough');
+});
+
+test('selectionUpdates: a tick counts only for the line and the state asked for', () => {
+  const line = cartLine({ itemid: 77, modelid: 5 });
+  const got = [
+    cartUpdate(
+      briefs(
+        4,
+        { itemid: 77, modelid: 5, checkout: false },
+        { itemid: 77, modelid: 6, checkout: true },
+      ),
+    ),
+  ];
+  assert.equal(selectionUpdates(got, line, true), 0);
+  assert.equal(selectionUpdates(got, line, false), 1);
+  assert.equal(selectionUpdates(got, cartLine({ itemid: 77, modelid: 6 }), true), 1);
 });

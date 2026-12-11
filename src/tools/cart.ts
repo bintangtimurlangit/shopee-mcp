@@ -120,14 +120,8 @@ const DELETE = '^(delete|hapus|刪除|删除)$';
  * until it shows the target; it throws rather than add a different quantity.
  */
 async function setQuantity(page: Page, quantity: number): Promise<void> {
-  const read = (): Promise<string | null> =>
-    page.evaluate((pattern: string) => {
-      const re = new RegExp(pattern, 'i');
-      const plus = Array.from(document.querySelectorAll('button')).find((b) =>
-        re.test((b.getAttribute('aria-label') ?? '').trim()),
-      );
-      return plus?.parentElement?.querySelector('input')?.value ?? null;
-    }, INCREASE);
+  const read = async (): Promise<string | null> =>
+    (await useControl(page, { control: INCREASE, act: 'read' })).value;
   let shown = await read();
   for (let attempt = 0; attempt < quantity + 5 && shown !== String(quantity); attempt++) {
     if (shown !== null && Number(shown) > quantity) break;
@@ -254,50 +248,149 @@ export function findCartItem(
   return { matches, item: matches.length === 1 ? matches[0] : undefined };
 }
 
-/**
- * Click a control (a pattern such as INCREASE or DELETE) inside one cart row. The
- * row is found from the product link (…-i.<shopid>.<itemid>) and, when an item
- * sits in the cart in several variants, the row's "Variations:<name>" label.
- */
-async function clickInCartRow(page: Page, line: CartItem, control: string): Promise<boolean> {
-  return page.evaluate(
-    ({ shopid, itemid, variant, control }) => {
-      const re = new RegExp(control, 'i');
-      const links = Array.from(document.querySelectorAll('a')).filter((a) =>
-        (a.getAttribute('href') || '').includes(`i.${shopid}.${itemid}`),
-      );
-      for (const link of links) {
-        let row: HTMLElement | null = link;
-        for (let i = 0; i < 12 && row; i++) {
-          const hasControls = Array.from(row.querySelectorAll('button')).some((b) =>
-            re.test((b.getAttribute('aria-label') || b.textContent || '').trim()),
-          );
-          if (hasControls && row.querySelector('input')) break;
-          row = row.parentElement;
-        }
-        if (!row) continue;
-        if (variant && !(row.textContent || '').includes(variant)) continue;
-        const btn = Array.from(row.querySelectorAll('button')).find((b) =>
-          re.test((b.getAttribute('aria-label') || b.textContent || '').trim()),
-        );
-        if (!btn || btn.disabled) return false;
-        btn.click();
-        return true;
-      }
-      return false;
-    },
-    { shopid: line.shopid, itemid: line.itemid, variant: line.model_name || '', control },
-  );
+// ─── cart rows ───────────────────────────────────────────────────────────────
+
+/** A control to act on; see findControl. */
+export interface ControlQuery {
+  /**
+   * The cart line whose row holds the control. Without one the whole page is
+   * searched, which is how the product page's buy box is read.
+   */
+  line?: { shopid: number; itemid: number; variant: string };
+  /** Label pattern of the button. Without one, the row's own checkbox. */
+  control?: string;
+  act: 'click' | 'read';
 }
 
-/** cart/update calls that edited this item (action_type 1 = quantity, 2 = delete). */
-const cartEdits = (got: CollectedResponse[], itemid: number): CollectedResponse[] =>
-  got.filter(
-    (c) =>
-      c.url.includes('cart/update') &&
-      /"action_type":[12]/.test(c.postData) &&
-      c.postData.includes(`"itemid":${itemid}`),
+export interface ControlResult {
+  /** Rows that matched `line`. Anything but 1 means nothing was touched. */
+  rows: number;
+  clicked: boolean;
+  /** For 'read': what the quantity box beside the button shows. */
+  value: string | null;
+}
+
+/**
+ * Runs in the page. Finds one cart row from its product link
+ * (…-i.<shopid>.<itemid>) and, when `variant` is given, its variation label,
+ * then clicks or reads a control inside it. It acts only when exactly one row
+ * matches, so a lookalike row is refused, never guessed at.
+ *
+ * Top-level, and free of named inner functions, on purpose: tsx wraps those in
+ * a `__name` helper the page doesn't have.
+ */
+export function findControl({ line, control, act }: ControlQuery): ControlResult {
+  let roots: Element[] = [document.body];
+  if (line) {
+    const href = new RegExp(`i\\.${line.shopid}\\.${line.itemid}(?!\\d)`);
+    const rows = new Set<Element>();
+    for (const a of Array.from(document.querySelectorAll('a'))) {
+      if (!href.test(a.getAttribute('href') ?? '')) continue;
+      // The row is the nearest ancestor holding a checkbox. One that holds
+      // several is a whole shop's block, not a row.
+      let row = a.parentElement;
+      while (row && !row.querySelector('input[type="checkbox"]')) row = row.parentElement;
+      if (row && row.querySelectorAll('input[type="checkbox"]').length === 1) rows.add(row);
+    }
+    // The label reads "Variations:<name>": the whole name, not a part of it,
+    // so "L" never matches the "XL" row or a title that contains an L.
+    const variant = line.variant.trim();
+    roots = Array.from(rows).filter(
+      (row) =>
+        !variant ||
+        Array.from(row.querySelectorAll('*')).some((el) => {
+          const text = (el.textContent ?? '').trim();
+          return (
+            text === variant ||
+            (text.endsWith(variant) && /[:：]\s*$/.test(text.slice(0, -variant.length)))
+          );
+        }),
+    );
+  }
+  const none = { rows: roots.length, clicked: false, value: null };
+  if (roots.length !== 1) return none;
+
+  if (!control) {
+    const box = roots[0].querySelector<HTMLInputElement>('input[type="checkbox"]');
+    if (!box || box.disabled) return none;
+    box.click();
+    return { ...none, clicked: true };
+  }
+  const re = new RegExp(control, 'i');
+  const button = Array.from(roots[0].querySelectorAll('button')).find(
+    (b) =>
+      re.test((b.getAttribute('aria-label') ?? '').trim()) || re.test((b.textContent ?? '').trim()),
   );
+  if (!button) return none;
+  if (act === 'read') {
+    return { ...none, value: button.parentElement?.querySelector('input')?.value ?? null };
+  }
+  if (button.disabled) return none;
+  button.click();
+  return { ...none, clicked: true };
+}
+
+export const useControl = (page: Page, query: ControlQuery): Promise<ControlResult> =>
+  page.evaluate(findControl, query);
+
+/**
+ * How to find a line's row on the cart page. The variation label is checked
+ * only when the item is in the cart more than once; otherwise the product link
+ * already identifies the row.
+ */
+export const rowOf = (line: CartItem, lines: CartItem[]): NonNullable<ControlQuery['line']> => ({
+  shopid: line.shopid,
+  itemid: line.itemid,
+  variant:
+    lines.filter((l) => l.shopid === line.shopid && l.itemid === line.itemid).length > 1
+      ? (line.model_name ?? '')
+      : '',
+});
+
+type LineRef = Pick<CartItem, 'itemid' | 'modelid'>;
+
+function findEntry(value: unknown, line: LineRef): Record<string, unknown> | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const entry = value as Record<string, unknown>;
+  if (
+    String(entry.itemid) === String(line.itemid) &&
+    (line.modelid === undefined || String(entry.modelid) === String(line.modelid))
+  ) {
+    return entry;
+  }
+  for (const child of Object.values(entry)) {
+    const hit = findEntry(child, line);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+/**
+ * This line's entry in each cart/update request that Shopee accepted. The entry
+ * has to name both the item and the variant, so a click that landed on another
+ * line is never counted. `actionTypes` are digits: 1 quantity, 2 delete, 4 tick.
+ */
+export function lineUpdates(
+  got: CollectedResponse[],
+  line: LineRef,
+  actionTypes: string,
+): Array<Record<string, unknown>> {
+  const action = new RegExp(`"action_type":[${actionTypes}]\\b`);
+  return got.flatMap((c) => {
+    if (!c.url.includes('cart/update') || !action.test(c.postData)) return [];
+    if ((c.json as { error?: unknown } | null)?.error) return [];
+    try {
+      const entry = findEntry(JSON.parse(c.postData), line);
+      return entry ? [entry] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Quantity changes and deletes Shopee accepted for this line. */
+const cartEdits = (got: CollectedResponse[], line: LineRef): number =>
+  lineUpdates(got, line, '12').length;
 
 /** The largest quantity change applied in one call, one click at a time. */
 const MAX_QUANTITY_STEP = 20;
@@ -397,7 +490,8 @@ export function registerCartTools(server: McpServer): void {
             if (!cart) {
               throw new ToolError('The cart did not load. Nothing was changed.');
             }
-            const { matches, item } = findCartItem(cart.data?.cart_blocks ?? [], itemId, modelId);
+            const blocks = cart.data?.cart_blocks ?? [];
+            const { matches, item } = findCartItem(blocks, itemId, modelId);
             if (matches.length === 0) {
               throw new ToolError(
                 `Item ${itemId}${modelId ? ` (model_id ${modelId})` : ''} is not in your cart. Nothing was changed.`,
@@ -412,15 +506,29 @@ export function registerCartTools(server: McpServer): void {
             // Give React a moment to paint the rows the payload describes.
             await page.waitForTimeout(1500);
 
+            const row = rowOf(
+              item,
+              blocks.flatMap((b) => b.items ?? []),
+            );
+            const click = async (control: string): Promise<boolean> => {
+              const hit = await useControl(page, { line: row, control, act: 'click' });
+              if (hit.rows !== 1 && !cartEdits(got, item)) {
+                throw new ToolError(
+                  `Could not single out this line on the cart page (${hit.rows} rows match it). Nothing was changed.`,
+                );
+              }
+              return hit.clicked;
+            };
+
             const diff = quantity - item.quantity;
             if (quantity === 0) {
-              if (!(await clickInCartRow(page, item, DELETE))) {
+              if (!(await click(DELETE))) {
                 throw new ToolError(
                   "Could not find this line's Delete button. Nothing was changed.",
                 );
               }
-              await waitForCollected(got, (c) => cartEdits(c, item.itemid).length > 0, 12000);
-              applied = cartEdits(got, item.itemid).length;
+              await waitForCollected(got, (c) => cartEdits(c, item) > 0, 12000);
+              applied = cartEdits(got, item);
               return;
             }
             if (diff === 0) {
@@ -433,18 +541,11 @@ export function registerCartTools(server: McpServer): void {
               );
             }
             for (let n = 0; n < Math.abs(diff); n++) {
-              const before = cartEdits(got, item.itemid).length;
-              if (!(await clickInCartRow(page, item, diff > 0 ? INCREASE : DECREASE))) break;
-              if (
-                !(await waitForCollected(
-                  got,
-                  (c) => cartEdits(c, item.itemid).length > before,
-                  12000,
-                ))
-              )
-                break;
+              const before = cartEdits(got, item);
+              if (!(await click(diff > 0 ? INCREASE : DECREASE))) break;
+              if (!(await waitForCollected(got, (c) => cartEdits(c, item) > before, 12000))) break;
             }
-            applied = cartEdits(got, item.itemid).length;
+            applied = cartEdits(got, item);
           },
         });
 
