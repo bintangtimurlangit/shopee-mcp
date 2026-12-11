@@ -20,7 +20,7 @@ import { registerAccountTool } from '../account-mode.js';
 import { NotedError, ToolError } from '../utils/errors.js';
 import { formatPrice } from '../utils/format.js';
 import { numericId, tool } from './shared.js';
-import { lineUpdates, rowOf, useControl } from './cart.js';
+import { cartLines, lineUpdates, matchCartLine, rowOf, useControl } from './cart.js';
 import type { CartItem, CartResponse } from './cart.js';
 
 // ─── Choosing and ticking cart lines ─────────────────────────────────────────
@@ -30,9 +30,6 @@ export type CheckoutSelection =
 
 /** A cart line, identified the way its checkbox acts on it. */
 export const lineKey = (l: CartItem): string => `${l.shopid}/${l.itemid}/${l.modelid ?? 0}`;
-
-export const cartLines = (cart: CartResponse): CartItem[] =>
-  (cart.data?.cart_blocks ?? []).flatMap((b) => b.items ?? []);
 
 /** The lines to preview. Refuses anything that is not exactly one cart line. */
 export function linesToPreview(lines: CartItem[], selection: CheckoutSelection): CartItem[] {
@@ -45,26 +42,7 @@ export function linesToPreview(lines: CartItem[], selection: CheckoutSelection):
     }
     return ticked;
   }
-  return selection.map(({ shopId, itemId, modelId }) => {
-    const matches = lines.filter(
-      (l) =>
-        String(l.shopid) === shopId &&
-        String(l.itemid) === itemId &&
-        (modelId === undefined || String(l.modelid) === modelId),
-    );
-    if (!matches.length) {
-      throw new ToolError(
-        `Item ${shopId}/${itemId}${modelId ? ` (model_id ${modelId})` : ''} is not in your cart. ` +
-          'preview_checkout only prices cart lines (see get_cart). Nothing was changed.',
-      );
-    }
-    if (matches.length > 1) {
-      throw new ToolError(
-        `Item ${itemId} is in your cart in ${matches.length} variants. Pass its \`modelId\` from get_cart. Nothing was changed.`,
-      );
-    }
-    return matches[0];
-  });
+  return selection.map((ref) => matchCartLine(lines, ref));
 }
 
 /** Lines whose checkbox must be clicked so that exactly `want` is ticked. */

@@ -41,7 +41,7 @@ import {
   formatCart,
   modelOptionLabels,
   pickModel,
-  findCartItem,
+  matchCartLine,
   findControl,
   formatAdded,
   lineUpdates,
@@ -1461,22 +1461,20 @@ test('shopVouchersFrom / formatShopVouchers: lists vouchers and marks claimed on
   assert.ok(formatShopVouchers('9', []).includes('no claimable vouchers'));
 });
 
-test('findCartItem: by item, by item+model, and ambiguous multi-variant lines', () => {
-  const blocks = [
-    {
-      items: [
-        { itemid: 1, shopid: 9, modelid: 10, name: 'A', price: 1, quantity: 1 },
-        { itemid: 1, shopid: 9, modelid: 11, name: 'A', price: 1, quantity: 2 },
-        { itemid: 2, shopid: 9, modelid: 20, name: 'B', price: 1, quantity: 1 },
-      ],
-    },
+test('matchCartLine: by item, by item and variant, and never a guess between variants', () => {
+  const lines = [
+    { itemid: 1, shopid: 9, modelid: 10, name: 'A', price: 1, quantity: 1 },
+    { itemid: 1, shopid: 9, modelid: 11, name: 'A', price: 1, quantity: 2 },
+    { itemid: 2, shopid: 9, modelid: 20, name: 'B', price: 1, quantity: 1 },
   ];
-  assert.equal(findCartItem(blocks, '2').item?.modelid, 20);
-  assert.equal(findCartItem(blocks, '1', '11').item?.quantity, 2);
-  const ambiguous = findCartItem(blocks, '1');
-  assert.equal(ambiguous.item, undefined);
-  assert.equal(ambiguous.matches.length, 2);
-  assert.equal(findCartItem(blocks, '3').matches.length, 0);
+  assert.equal(matchCartLine(lines, { itemId: '2' }).modelid, 20);
+  assert.equal(matchCartLine(lines, { itemId: '1', modelId: '11' }).quantity, 2);
+  assert.throws(() => matchCartLine(lines, { itemId: '1' }), /in your cart in 2 variants/);
+  assert.throws(() => matchCartLine(lines, { itemId: '3' }), /Item 3 is not in your cart/);
+  assert.throws(
+    () => matchCartLine(lines, { shopId: '8', itemId: '2' }),
+    /Item 8\/2 is not in your cart/,
+  );
 });
 
 // ─── idle browser close ──────────────────────────────────────────────────────

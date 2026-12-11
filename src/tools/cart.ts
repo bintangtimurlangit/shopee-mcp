@@ -245,19 +245,32 @@ async function addToCart(ids: ProductIds, modelId: string | undefined, quantity:
 
 // ─── cart page edits ─────────────────────────────────────────────────────────
 
-/** Find one line in the cart payload by item and (optionally) variant. */
-export function findCartItem(
-  blocks: CartBlock[],
-  itemId: string,
-  modelId?: string,
-): { matches: CartItem[]; item?: CartItem } {
-  const matches = blocks
-    .flatMap((b) => b.items ?? [])
-    .filter(
-      (it) =>
-        String(it.itemid) === itemId && (modelId === undefined || String(it.modelid) === modelId),
+/** Every line in the cart, across shops. */
+export const cartLines = (cart: CartResponse): CartItem[] =>
+  (cart.data?.cart_blocks ?? []).flatMap((b) => b.items ?? []);
+
+/** The one cart line a call points at. Throws unless exactly one line matches. */
+export function matchCartLine(
+  lines: CartItem[],
+  { shopId, itemId, modelId }: { shopId?: string; itemId: string; modelId?: string },
+): CartItem {
+  const matches = lines.filter(
+    (l) =>
+      (shopId === undefined || String(l.shopid) === shopId) &&
+      String(l.itemid) === itemId &&
+      (modelId === undefined || String(l.modelid) === modelId),
+  );
+  if (matches.length === 0) {
+    throw new ToolError(
+      `Item ${shopId ? `${shopId}/` : ''}${itemId}${modelId ? ` (model_id ${modelId})` : ''} is not in your cart (see get_cart). Nothing was changed.`,
     );
-  return { matches, item: matches.length === 1 ? matches[0] : undefined };
+  }
+  if (matches.length > 1) {
+    throw new ToolError(
+      `Item ${itemId} is in your cart in ${matches.length} variants. Pass the exact \`modelId\` from get_cart. Nothing was changed.`,
+    );
+  }
+  return matches[0];
 }
 
 // ─── cart rows ───────────────────────────────────────────────────────────────
@@ -498,18 +511,8 @@ export function registerCartTools(server: McpServer): void {
               timeoutMs: 30000,
               orThrow: new ToolError('The cart did not load. Nothing was changed.'),
             });
-            const blocks = cart.data?.cart_blocks ?? [];
-            const { matches, item } = findCartItem(blocks, itemId, modelId);
-            if (matches.length === 0) {
-              throw new ToolError(
-                `Item ${itemId}${modelId ? ` (model_id ${modelId})` : ''} is not in your cart. Nothing was changed.`,
-              );
-            }
-            if (!item) {
-              throw new ToolError(
-                `Item ${itemId} is in your cart in ${matches.length} variants. Pass the exact \`modelId\` from get_cart. Nothing was changed.`,
-              );
-            }
+            const lines = cartLines(cart);
+            const item = matchCartLine(lines, { itemId, modelId });
             const name = `${item.name}${item.model_name ? ` (${item.model_name})` : ''}`;
             const diff = quantity - item.quantity;
             if (quantity !== 0 && diff === 0) {
@@ -523,10 +526,7 @@ export function registerCartTools(server: McpServer): void {
             // Give React a moment to paint the rows the payload describes.
             await page.waitForTimeout(1500);
 
-            const row = rowOf(
-              item,
-              blocks.flatMap((b) => b.items ?? []),
-            );
+            const row = rowOf(item, lines);
             const click = async (control: string): Promise<boolean> => {
               const hit = await useControl(page, { line: row, control, act: 'click' });
               if (hit.rows !== 1 && !cartEdits(got, item)) {
