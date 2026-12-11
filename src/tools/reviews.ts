@@ -1,12 +1,13 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Page } from 'playwright';
+import type { Page } from 'playwright-core';
 import { z } from 'zod';
-import { ShopeeAPIError, requireLogin, shopeeUrl } from '../api/client.js';
-import { BASE_URL, captureAll, waitForCollected } from '../browser/session.js';
+import { ShopeeAPIError, checkShopeeJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { BASE_URL, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
-import { cache } from '../utils/cache.js';
-import { withErrorHandling, truncate } from '../utils/errors.js';
-import { resolveProductIds } from './product.js';
+import { cached } from '../utils/cache.js';
+import { ToolError } from '../utils/errors.js';
+import { formatCount, truncate } from '../utils/format.js';
+import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type { Rating, RatingSummary, RatingsResponse } from '../api/types.js';
 
 /** Shopee's desktop product page shows this many reviews per page. */
@@ -59,7 +60,7 @@ async function clickNextPage(page: Page): Promise<boolean> {
 /** "1★ 455 · 2★ 366 …" from Shopee's 1★..5★ count array. */
 export function starBreakdown(summary: RatingSummary): string {
   return [5, 4, 3, 2, 1]
-    .map((star) => `${star}★ ${(summary.rating_count[star - 1] ?? 0).toLocaleString('id-ID')}`)
+    .map((star) => `${star}★ ${formatCount(summary.rating_count[star - 1] ?? 0)}`)
     .join(' · ');
 }
 
@@ -88,52 +89,40 @@ export function formatReview(r: Rating, index: number): string {
 }
 
 export function registerReviewTools(server: McpServer): void {
-  server.tool(
+  tool(
+    server,
     'get_product_reviews',
-    'Read buyer reviews for a Shopee product: the rating summary (star breakdown, reviews with media/comments) ' +
-      `and a page of ${REVIEWS_PER_PAGE} reviews with star rating, variant bought, comment, and seller reply. ` +
-      'Filter by star rating or to reviews with comments/media. Slower than get_product_detail — it scrolls ' +
-      'the page and clicks through Shopee’s review pager.',
     {
-      shopId: z.string().optional().describe('Numeric shop ID (from search_products)'),
-      itemId: z.string().optional().describe('Numeric item/product ID (from search_products)'),
-      url: z.string().url().optional().describe('Full product URL, as an alternative to the IDs'),
-      filter: z
-        .enum(REVIEW_FILTERS)
-        .default('all')
-        .describe('"all", a star rating "1"-"5", "with_comments", or "with_media" (default: all)'),
-      page: z
-        .number()
-        .int()
-        .min(1)
-        .max(MAX_PAGE)
-        .default(1)
-        .describe(`Review page, 1-${MAX_PAGE} (${REVIEWS_PER_PAGE} reviews each; default: 1)`),
+      description:
+        'Read buyer reviews for a Shopee product: the rating summary (star breakdown, reviews with media/comments) ' +
+        `and a page of ${REVIEWS_PER_PAGE} reviews with star rating, variant bought, comment, and seller reply. ` +
+        'Filter by star rating or to reviews with comments/media. Slower than get_product_detail — it scrolls ' +
+        'the page and clicks through Shopee’s review pager.',
+      inputSchema: {
+        ...productArgs,
+        filter: z
+          .enum(REVIEW_FILTERS)
+          .default('all')
+          .describe(
+            '"all", a star rating "1"-"5", "with_comments", or "with_media" (default: all)',
+          ),
+        page: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_PAGE)
+          .default(1)
+          .describe(`Review page, 1-${MAX_PAGE} (${REVIEWS_PER_PAGE} reviews each; default: 1)`),
+      },
+      annotations: READ_ONLY,
     },
-    { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-    async ({ shopId, itemId, url, filter, page }) => {
-      return withErrorHandling(async () => {
-        const ids = resolveProductIds(shopId, itemId, url);
-        if (!ids) {
-          return {
-            content: [
-              {
-                type: 'text' as const,
-                text: '❌ Please provide both `shopId` and `itemId`, or a full product `url`.',
-              },
-            ],
-          };
-        }
-
-        const cacheKey = cache.key('reviews', ids.shopId, ids.itemId, filter, page);
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text' as const, text: cached }] };
-
-        await requireLogin();
+    async ({ filter, page, ...product }) => {
+      const ids = requireProductIds(product);
+      return cached(['reviews', ids.shopId, ids.itemId, filter, page], async () => {
         let reachedPage = 1;
         let filterMissing = false;
         const pageUrl = shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`);
-        const collected = await captureAll(pageUrl, {
+        const collected = await shopeeCaptureAll(pageUrl, {
           apiMatches: [RATINGS_API],
           interact: async (p, got) => {
             const count = (): number => got.filter(isRatings).length;
@@ -171,46 +160,30 @@ export function registerReviewTools(server: McpServer): void {
         });
 
         if (filterMissing) {
-          return {
-            content: [
-              {
-                type: 'text' as const,
-                text: `❌ Could not apply the "${filter}" review filter on this product (there may be no such reviews). Try filter="all".`,
-              },
-            ],
-          };
+          throw new ToolError(
+            `Could not apply the "${filter}" review filter on this product (there may be no such reviews). Try filter="all".`,
+          );
         }
 
         const last = collected.filter(isRatings).at(-1)?.json as RatingsResponse | undefined;
         if (!last) {
           throw new ShopeeAPIError(
             'Reviews never loaded on the product page. Check the IDs, or retry — Shopee lazy-loads them.',
-            undefined,
-            RATINGS_API,
           );
         }
-        if (last.error) {
-          throw new ShopeeAPIError(
-            `Shopee API error ${last.error}${last.error_msg ? `: ${last.error_msg}` : ''}`,
-            200,
-            RATINGS_API,
-            last.error,
-          );
-        }
+        await checkShopeeJson(last, RATINGS_API);
 
         const ratings = last.data?.ratings ?? [];
         const summary = last.data?.item_rating_summary;
         const lines: string[] = [`💬 **Reviews** for product \`${ids.itemId}\``];
         if (summary) {
-          lines.push(
-            `📊 ${summary.rating_total.toLocaleString('id-ID')} ratings | ${starBreakdown(summary)}`,
-          );
+          lines.push(`📊 ${formatCount(summary.rating_total)} ratings | ${starBreakdown(summary)}`);
           const extras = [
             summary.rcount_with_context !== undefined
-              ? `${summary.rcount_with_context.toLocaleString('id-ID')} with comments`
+              ? `${formatCount(summary.rcount_with_context)} with comments`
               : '',
             summary.rcount_with_media !== undefined
-              ? `${summary.rcount_with_media.toLocaleString('id-ID')} with media`
+              ? `${formatCount(summary.rcount_with_media)} with media`
               : '',
           ].filter(Boolean);
           if (extras.length) lines.push(`   ${extras.join(' | ')}`);
@@ -240,9 +213,7 @@ export function registerReviewTools(server: McpServer): void {
         }
         lines.push('', `🔗 ${BASE_URL}/product/${ids.shopId}/${ids.itemId}`);
 
-        const text = lines.join('\n');
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text' as const, text }] };
+        return lines.join('\n');
       });
     },
   );

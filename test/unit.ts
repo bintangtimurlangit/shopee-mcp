@@ -5,21 +5,39 @@
  * Run with: npm run test:unit
  */
 import assert from 'node:assert/strict';
-import { flattenSearchItems } from '../src/tools/search.js';
-import { formatPrice } from '../src/utils/price.js';
+import { afterEach, mock, test } from 'node:test';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import {
-  parseProductUrl,
+  flattenSearchItems,
+  formatResultList,
+  resultData,
+  searchShape,
+} from '../src/tools/search.js';
+import { formatPrice, formatCount, formatDateTime } from '../src/utils/format.js';
+import {
   priceText,
-  resolveProductIds,
   specLines,
   shippingLines,
   sellerLines,
+  voucherPrice,
+  summarizeProduct,
+  formatProduct,
+  formatComparison,
+  productShape,
 } from '../src/tools/product.js';
+import { tool } from '../src/tools/shared.js';
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { z } from 'zod';
 import { buildSearchPath } from '../src/tools/search.js';
+import { parseProductRef, parseProductUrl, requireProductIds } from '../src/tools/shared.js';
+import { ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
-import { formatDuration, formatShop } from '../src/tools/shop.js';
-import { collectFlashItems, flashStockText, formatTime } from '../src/tools/flashsale.js';
-import { formatCart, modelOptionLabels, findCartItem } from '../src/tools/cart.js';
+import { formatDuration, formatShop, formatShopResult } from '../src/tools/shop.js';
+import { collectFlashItems, flashStockText } from '../src/tools/flashsale.js';
+import { formatCart, modelOptionLabels, pickModel, findCartItem } from '../src/tools/cart.js';
 import {
   humanizeLabel,
   collectOrders,
@@ -34,35 +52,37 @@ import {
   accountToolsSetting,
   registerAccountTool,
   setLoggedIn,
-  accountModeActive,
   refreshAccountMode,
 } from '../src/account-mode.js';
 import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { buildVariantRows } from '../src/tools/variants.js';
-import { shopeeCapture, requireLogin, ShopeeAuthRequiredError } from '../src/api/client.js';
-import { cache } from '../src/utils/cache.js';
-import { regionFor } from '../src/browser/session.js';
-import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/api/types.js';
+import { buildVariantRows, parseBudgetMs, stockLookupLabels } from '../src/tools/variants.js';
+import {
+  shopeeCapture,
+  checkShopeeJson,
+  collectedJson,
+  requireLogin,
+  ShopeeAPIError,
+  ShopeeAuthRequiredError,
+  assertNotCoolingDown,
+  cooldownMsFrom,
+  resetCooldown,
+  spaceWrites,
+} from '../src/api/client.js';
 
-let failures = 0;
-const pending: Array<{ name: string; fn: () => void | Promise<void> }> = [];
-
-function test(name: string, fn: () => void | Promise<void>): void {
-  pending.push({ name, fn });
-}
-
-async function runTests(): Promise<void> {
-  for (const { name, fn } of pending) {
-    try {
-      await fn();
-      console.log(`✅ ${name}`);
-    } catch (err) {
-      failures++;
-      console.log(`❌ ${name}`);
-      console.log(`   ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-}
+// The anti-bot pause is module state; one test tripping it must not block the next.
+afterEach(resetCooldown);
+import { cached } from '../src/utils/cache.js';
+import { regionFor, clickButton, exactly } from '../src/browser/session.js';
+import { idleMsFrom, idleTimer } from '../src/browser/idle.js';
+import type { Page } from 'playwright-core';
+import type {
+  SearchItem,
+  ItemBasic,
+  PdpModel,
+  PdpItem,
+  PdpResponse,
+  Rating,
+} from '../src/api/types.js';
 
 function fakeItemBasic(overrides: Partial<ItemBasic> = {}): ItemBasic {
   return {
@@ -77,12 +97,9 @@ function fakeItemBasic(overrides: Partial<ItemBasic> = {}): ItemBasic {
     stock: 10,
     sold: 5,
     historical_sold: 5,
-    liked_count: 0,
     item_rating: { rating_star: 4.5, rating_count: [] },
     shop_location: 'Jakarta',
     is_official_shop: false,
-    shopee_verified: false,
-    image: '',
     ...overrides,
   };
 }
@@ -106,12 +123,9 @@ function fakeCard(overrides: Partial<SearchItem> = {}): SearchItem {
         historical_sold_count_text: '20k+ sold',
       },
       item_rating: { rating_star: 4.97, rating_count: [] },
-      shop_data: { shop_name: 'Ugreen Official Shop' },
-      shopee_verified: false,
     },
     item_card_displayed_asset: {
       name: 'Ugreen Nexode Power Bank 20000mAh 130W',
-      image: 'cn-11134207',
       shop_location: 'Selangor',
     },
     ...overrides,
@@ -290,6 +304,17 @@ test('formatPrice: renders TWD with NT$ and no decimals', () => {
   assert.equal(formatPrice(50000000, 'TWD'), 'NT$500');
 });
 
+test('formatPrice: THB and PHP show decimals only when the amount has them', () => {
+  assert.equal(formatPrice(129000000, 'THB'), '฿1,290');
+  assert.equal(formatPrice(1250000, 'THB'), '฿12.5');
+  assert.equal(formatPrice(129900000, 'PHP'), '₱1,299');
+});
+
+test('formatPrice: VND has no decimals, BRL always two with a decimal comma', () => {
+  assert.equal(formatPrice(1500000000, 'VND'), '₫15.000');
+  assert.equal(formatPrice(1990000, 'BRL'), 'R$19,90');
+});
+
 test('formatPrice: falls back to "CURRENCY amount" for an unmapped currency', () => {
   assert.equal(formatPrice(500000000, 'USD'), 'USD 5.000');
 });
@@ -426,17 +451,29 @@ test('parseProductUrl: returns null for an unrelated URL', () => {
 
 // ─── cache ──────────────────────────────────────────────────────────────────
 
-test('cache: set/get round-trips within TTL', () => {
-  cache.set('unit-test-key', 'value');
-  assert.equal(cache.get('unit-test-key'), 'value');
+test('cached: answers a repeat within the TTL without running again', async () => {
+  let runs = 0;
+  const run = () => cached(['unit', 'repeat'], async () => `run ${++runs}`);
+  assert.equal(await run(), 'run 1');
+  assert.equal(await run(), 'run 1');
 });
 
-test('cache: get returns undefined for a missing key', () => {
-  assert.equal(cache.get('never-set-key'), undefined);
+test('cached: different key parts do not share an answer', async () => {
+  assert.equal(await cached(['unit', 'a', 1], async () => 'one'), 'one');
+  assert.equal(await cached(['unit', 'a', 2], async () => 'two'), 'two');
 });
 
-test('cache: key() joins parts with ":"', () => {
-  assert.equal(cache.key('search', 'shoes', 1, 20, 'relevance'), 'search:shoes:1:20:relevance');
+test('cached: an expired answer is recomputed', async () => {
+  let runs = 0;
+  const run = () => cached(['unit', 'expired'], async () => `run ${++runs}`, -1);
+  await run();
+  assert.equal(await run(), 'run 2');
+});
+
+test('cached: a failure is not remembered', async () => {
+  const key = ['unit', 'failure'];
+  await assert.rejects(() => cached(key, () => Promise.reject(new Error('boom'))));
+  assert.equal(await cached(key, async () => 'recovered'), 'recovered');
 });
 
 // ─── regionFor (locale/timezone by domain) ──────────────────────────────────
@@ -473,8 +510,31 @@ test('regionFor: .tw domains get Taiwanese locale/timezone/currency', () => {
   });
 });
 
-test('regionFor: an unmapped domain falls back to the Indonesian defaults', () => {
+test('regionFor: Thailand, Vietnam, the Philippines and Brazil', () => {
+  assert.deepEqual(regionFor('shopee.co.th'), {
+    locale: 'th-TH',
+    timezone: 'Asia/Bangkok',
+    currency: 'THB',
+  });
   assert.deepEqual(regionFor('shopee.vn'), {
+    locale: 'vi-VN',
+    timezone: 'Asia/Ho_Chi_Minh',
+    currency: 'VND',
+  });
+  assert.deepEqual(regionFor('shopee.ph'), {
+    locale: 'en-PH',
+    timezone: 'Asia/Manila',
+    currency: 'PHP',
+  });
+  assert.deepEqual(regionFor('shopee.com.br'), {
+    locale: 'pt-BR',
+    timezone: 'America/Sao_Paulo',
+    currency: 'BRL',
+  });
+});
+
+test('regionFor: an unmapped domain falls back to the Indonesian defaults', () => {
+  assert.deepEqual(regionFor('shopee.com.mx'), {
     locale: 'id-ID',
     timezone: 'Asia/Jakarta',
     currency: 'IDR',
@@ -498,14 +558,10 @@ test('shopeeCapture: recovers from a single timeout via retry, no auth error', a
     if (calls === 1) throw new Error('Timeout 30000ms exceeded');
     return { error: 0, items: [] };
   };
-  const result = await shopeeCapture(
-    'https://x',
-    'search/search_items',
-    undefined,
-    false,
-    flakyCapture,
-    loggedIn,
-  );
+  const result = await shopeeCapture('https://x', 'search/search_items', {
+    capture: flakyCapture,
+    checkLogin: loggedIn,
+  });
   assert.equal(calls, 2);
   assert.deepEqual(result, { error: 0, items: [] });
 });
@@ -518,7 +574,10 @@ test('shopeeCapture: reports auth-required only after a second consecutive timeo
   };
   await assert.rejects(
     () =>
-      shopeeCapture('https://x', 'search/search_items', undefined, false, alwaysTimesOut, loggedIn),
+      shopeeCapture('https://x', 'search/search_items', {
+        capture: alwaysTimesOut,
+        checkLogin: loggedIn,
+      }),
     ShopeeAuthRequiredError,
   );
   assert.equal(calls, 2);
@@ -533,7 +592,7 @@ test('shopeeCapture: signed out fails fast, without spending the capture budget'
     return { error: 0 };
   };
   await assert.rejects(
-    () => shopeeCapture('https://x', 'search/search_items', undefined, false, capture, loggedOut),
+    () => shopeeCapture('https://x', 'search/search_items', { capture, checkLogin: loggedOut }),
     ShopeeAuthRequiredError,
   );
   assert.equal(calls, 0);
@@ -550,10 +609,50 @@ test('shopeeCapture: a session that lapses mid-request skips the retry', async (
   const lapses = async () => ++checks === 1;
   await assert.rejects(
     () =>
-      shopeeCapture('https://x', 'search/search_items', undefined, false, alwaysTimesOut, lapses),
+      shopeeCapture('https://x', 'search/search_items', {
+        capture: alwaysTimesOut,
+        checkLogin: lapses,
+      }),
     ShopeeAuthRequiredError,
   );
   assert.equal(calls, 1, 'should not retry once the session is gone');
+});
+
+test('shopeeCapture: a Shopee error envelope is an API error, not retried', async () => {
+  let calls = 0;
+  const notFound = async () => {
+    calls++;
+    return { error: 266900002, error_msg: 'item not found' };
+  };
+  await assert.rejects(
+    () => shopeeCapture('https://x', 'pdp/get_pc', { capture: notFound, checkLogin: loggedIn }),
+    (e: Error) => e instanceof ShopeeAPIError && /266900002: item not found/.test(e.message),
+  );
+  assert.equal(calls, 1);
+});
+
+test('checkShopeeJson: the anti-bot code means "log in" only when signed out', async () => {
+  await checkShopeeJson({ error: 0 }, 'x', loggedOut);
+  await checkShopeeJson(null, 'x', loggedOut);
+  await assert.rejects(
+    () => checkShopeeJson({ error: 90309999 }, 'x', loggedOut),
+    ShopeeAuthRequiredError,
+  );
+  // Signed in, the gate wants a captcha: a login prompt would send the user in a circle.
+  await assert.rejects(
+    () => checkShopeeJson({ error: 90309999 }, 'x', loggedIn),
+    (e: Error) => !(e instanceof ShopeeAuthRequiredError) && /captcha/i.test(e.message),
+  );
+});
+
+test('collectedJson: finds a collected response and applies the same error check', async () => {
+  const got = [
+    { url: 'https://x/api/v4/pdp/get_pc?a=1', postData: '', json: { data: 1 } },
+    { url: 'https://x/api/v4/cart/get', postData: '', json: { error: 5, error_msg: 'nope' } },
+  ];
+  assert.deepEqual(await collectedJson(got, 'pdp/get_pc'), { data: 1 });
+  assert.equal(await collectedJson(got, 'shop/get_shop_tab'), undefined);
+  await assert.rejects(() => collectedJson(got, 'cart/get'), /Shopee API error 5: nope/);
 });
 
 // ─── search filters ──────────────────────────────────────────────────────────
@@ -583,6 +682,13 @@ test('buildSearchPath: filters become the search page’s own params', () => {
   assert.equal(qs.get('officialMall'), 'true');
 });
 
+test('buildSearchPath: a shop target lists that shop’s catalogue, most popular first', () => {
+  assert.equal(
+    buildSearchPath({ shop: '123' }, 2, 'popular'),
+    '/search?shop=123&page=1&sortBy=pop',
+  );
+});
+
 test('buildSearchPath: officialMallOnly=false adds no param', () => {
   assert.ok(
     !buildSearchPath('x', 1, 'relevance', { officialMallOnly: false }).includes('officialMall'),
@@ -591,16 +697,32 @@ test('buildSearchPath: officialMallOnly=false adds no param', () => {
 
 // ─── product detail enrichment ───────────────────────────────────────────────
 
-test('resolveProductIds: prefers explicit ids, falls back to the URL', () => {
-  assert.deepEqual(resolveProductIds('1', '2', 'https://shopee.co.id/product/3/4'), {
+test('requireProductIds: prefers explicit ids, falls back to the URL', () => {
+  const url = 'https://shopee.co.id/product/3/4';
+  assert.deepEqual(requireProductIds({ shopId: '1', itemId: '2', url }), {
     shopId: '1',
     itemId: '2',
   });
-  assert.deepEqual(resolveProductIds(undefined, '2', 'https://shopee.co.id/product/3/4'), {
-    shopId: '3',
-    itemId: '4',
+  assert.deepEqual(requireProductIds({ itemId: '2', url }), { shopId: '3', itemId: '4' });
+});
+
+test('requireProductIds: rejects input that identifies no product', () => {
+  assert.throws(() => requireProductIds({}), ToolError);
+  assert.throws(() => requireProductIds({ shopId: '1' }), ToolError);
+  assert.throws(() => requireProductIds({ url: 'https://shopee.co.id/flash_sale' }), ToolError);
+});
+
+test('withErrorHandling: text on success, an isError result on a throw', async () => {
+  assert.deepEqual(await withErrorHandling(async () => 'ok'), {
+    content: [{ type: 'text', text: 'ok' }],
   });
-  assert.equal(resolveProductIds(), null);
+  assert.deepEqual(
+    await withErrorHandling(() => Promise.reject(new ToolError('Nothing was added.'))),
+    { content: [{ type: 'text', text: '❌ Nothing was added.' }], isError: true },
+  );
+  const crash = await withErrorHandling(() => Promise.reject(new Error('boom')));
+  assert.equal(crash.isError, true);
+  assert.deepEqual(crash.content, [{ type: 'text', text: '❌ Error: boom' }]);
 });
 
 test('specLines: keeps real specs, drops synthetic rows and "-" blanks', () => {
@@ -667,7 +789,6 @@ test('starBreakdown: lists 5★ first from Shopee’s 1★..5★ array', () => {
 
 function fakeRating(overrides: Partial<Rating> = {}): Rating {
   return {
-    cmtid: 1,
     rating_star: 4,
     comment: 'Bagus\nsekali',
     author_username: 'buyer1',
@@ -764,9 +885,29 @@ test('flashStockText: claimed vs. allocated, and sold out', () => {
   assert.equal(flashStockText(base), '');
 });
 
-test('formatTime: renders in the given storefront timezone', () => {
+test('formatDateTime: renders in the given storefront timezone', () => {
   // 2026-09-29 11:00 UTC is 18:00 in Jakarta.
-  assert.ok(formatTime(1790679600, 'Asia/Jakarta').includes('18:00'));
+  // The month abbreviation ("Sep"/"Sept") varies with the runtime's ICU data.
+  assert.match(formatDateTime(1790679600, 'Asia/Jakarta'), /^29 Sept? 2026, 18:00$/);
+  assert.match(formatDateTime(1790679600, 'Asia/Jakarta', false), /^29 Sept?,? 18:00$/);
+  assert.match(formatDateTime(1790679600, 'America/Sao_Paulo', false), /^29 Sept?,? 08:00$/);
+});
+
+test('counts follow the storefront locale, not a hardcoded Indonesian one', () => {
+  assert.equal(formatCount(2634), '2.634');
+  // LOCALE is fixed at import, so another region needs another process.
+  const script =
+    "import { sellerLines } from './src/tools/product.ts';" +
+    "console.log(sellerLines({ shopid: 1, name: 'S', follower_count: 2634 }).join(' '));";
+  const out = execFileSync(
+    process.execPath,
+    ['--import', 'tsx', '--input-type=module', '-e', script],
+    {
+      env: { ...process.env, SHOPEE_DOMAIN: 'shopee.com.my' },
+      encoding: 'utf8',
+    },
+  );
+  assert.match(out, /2,634 followers/);
 });
 
 // ─── experimental cart ───────────────────────────────────────────────────────
@@ -838,6 +979,156 @@ test('modelOptionLabels: a listing without variants needs no clicks', () => {
   assert.deepEqual(modelOptionLabels(item, { model_id: 1, name: '', price: 1 }), []);
 });
 
+test('pickModel: the only variant by default, the requested one by id', () => {
+  const one = {
+    item_id: 1,
+    shop_id: 1,
+    title: 't',
+    models: [{ model_id: 7, name: 'A', price: 1 }],
+  };
+  assert.equal(pickModel(one as PdpItem)?.model_id, 7);
+  assert.equal(pickModel({ ...one, models: [] } as PdpItem), undefined);
+  const two = { ...one, models: [...one.models, { model_id: 8, name: 'B', price: 1 }] } as PdpItem;
+  assert.equal(pickModel(two, '8')?.name, 'B');
+});
+
+test('pickModel: refuses an ambiguous, unknown or sold-out variant', () => {
+  const item = {
+    item_id: 1,
+    shop_id: 1,
+    title: 't',
+    models: [
+      { model_id: 7, name: 'A', price: 1 },
+      { model_id: 8, name: 'B', price: 1, has_stock: false },
+    ],
+  } as PdpItem;
+  assert.throws(() => pickModel(item), /has 2 variants/);
+  assert.throws(() => pickModel(item, '9'), /not a variant/);
+  assert.throws(() => pickModel(item, '8'), /out of stock/);
+});
+
+// clickButton's matcher runs in the page; here it runs against a stand-in DOM.
+function fakeButton(text: string, attrs: Record<string, string> = {}, disabled = false) {
+  return {
+    textContent: text,
+    disabled,
+    clicks: 0,
+    getAttribute: (name: string) => attrs[name] ?? null,
+    click() {
+      this.clicks++;
+    },
+  };
+}
+async function clickIn(buttons: ReturnType<typeof fakeButton>[], pattern: string) {
+  const g = globalThis as { document?: unknown };
+  g.document = { querySelectorAll: () => buttons };
+  const page = { evaluate: (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg) };
+  try {
+    return await clickButton(page as unknown as Page, pattern);
+  } finally {
+    delete g.document;
+  }
+}
+
+test('clickButton: matches by text or aria-label, ignoring case', async () => {
+  const byText = fakeButton('  Tambah ke Keranjang ');
+  const byLabel = fakeButton('', { 'aria-label': 'Increase' });
+  assert.equal(await clickIn([byText, byLabel], 'add to cart|tambah ke keranjang'), true);
+  assert.equal(await clickIn([byText, byLabel], '^(increase|tambah)$'), true);
+  assert.deepEqual([byText.clicks, byLabel.clicks], [1, 1]);
+});
+
+test('clickButton: an exact label does not match a longer or regex-like one', async () => {
+  const large = fakeButton('L (Large)');
+  const l = fakeButton('L');
+  assert.equal(await clickIn([large, l], exactly('L')), true);
+  assert.deepEqual([large.clicks, l.clicks], [0, 1]);
+  assert.equal(await clickIn([l], exactly('L (Large)')), false);
+  assert.equal(await clickIn([large], exactly('L (Large)')), true);
+});
+
+test('clickButton: leaves a disabled or missing button alone', async () => {
+  const soldOut = fakeButton('Biru', { 'aria-disabled': 'true' });
+  const disabled = fakeButton('Merah', {}, true);
+  assert.equal(await clickIn([soldOut, disabled], exactly('Biru')), false);
+  assert.equal(await clickIn([soldOut, disabled], exactly('Merah')), false);
+  assert.equal(await clickIn([soldOut, disabled], exactly('Hijau')), false);
+  assert.deepEqual([soldOut.clicks, disabled.clicks], [0, 0]);
+});
+
+// Issue #57: single-SKU listings on shopee.com.my carry a placeholder tier.
+const placeholderItem = {
+  item_id: 1,
+  shop_id: 1,
+  title: 't',
+  tier_variations: [{ name: '', options: [''] }],
+} as PdpItem;
+
+test('modelOptionLabels: a placeholder tier with an empty option needs no clicks (#57)', () => {
+  const model = { model_id: 9, name: '', price: 1, extinfo: { tier_index: [0] } } as PdpModel;
+  assert.deepEqual(modelOptionLabels(placeholderItem, model), []);
+});
+
+test('modelOptionLabels: a placeholder tier beside a real one is skipped by position', () => {
+  const item = {
+    ...placeholderItem,
+    tier_variations: [
+      { name: '', options: [''] },
+      { name: 'Ukuran', options: ['M', 'L'] },
+    ],
+  } as PdpItem;
+  const model = { model_id: 9, name: 'L', price: 1, extinfo: { tier_index: [0, 1] } } as PdpModel;
+  assert.deepEqual(modelOptionLabels(item, model), ['L']);
+});
+
+test('stockLookupLabels: only a single real axis has options worth clicking', () => {
+  assert.deepEqual(stockLookupLabels(placeholderItem), []);
+  assert.deepEqual(
+    stockLookupLabels({
+      ...placeholderItem,
+      tier_variations: [{ name: 'Warna', options: ['Merah', 'Biru'] }],
+    } as PdpItem),
+    ['Merah', 'Biru'],
+  );
+  assert.deepEqual(
+    stockLookupLabels({
+      ...placeholderItem,
+      tier_variations: [
+        { name: 'Warna', options: ['Merah', 'Biru'] },
+        { name: 'Ukuran', options: ['M', 'L'] },
+      ],
+    } as PdpItem),
+    [],
+  );
+});
+
+const wattages = {
+  item_id: 1,
+  shop_id: 1,
+  title: 't',
+  tier_variations: [
+    { name: 'Model', options: ['【45W】 3 Ports', '【65W】 3 Ports', '【100W】 4 Ports'] },
+  ],
+} as PdpItem;
+
+test('stockLookupLabels: match narrows the lookups, ignoring case', () => {
+  assert.deepEqual(stockLookupLabels(wattages, '65w'), ['【65W】 3 Ports']);
+  assert.equal(stockLookupLabels(wattages, '3 ports').length, 2);
+  assert.equal(stockLookupLabels(wattages, '  ').length, 3);
+});
+
+test('stockLookupLabels: an unmatched filter looks up nothing rather than everything', () => {
+  assert.deepEqual(stockLookupLabels(wattages, '200W'), []);
+});
+
+test('parseBudgetMs: keeps the default unless given a workable budget', () => {
+  assert.equal(parseBudgetMs(undefined), 50000);
+  assert.equal(parseBudgetMs('abc'), 50000);
+  // Under ~10s not even the page load finishes.
+  assert.equal(parseBudgetMs('500'), 50000);
+  assert.equal(parseBudgetMs('240000'), 240000);
+});
+
 test('requireLogin: throws the login prompt error when signed out', async () => {
   await requireLogin(async () => true);
   await assert.rejects(() => requireLogin(async () => false), ShopeeAuthRequiredError);
@@ -860,7 +1151,6 @@ test('account mode: tools start hidden, show on login, hide on logout', async ()
   assert.equal(tool.enabled, false, 'hidden until a login is confirmed');
   await refreshAccountMode(async () => true);
   assert.equal(tool.enabled, true);
-  assert.equal(accountModeActive(), true);
   await refreshAccountMode(async () => {
     throw new Error('browser died');
   });
@@ -1065,8 +1355,455 @@ test('findCartItem: by item, by item+model, and ambiguous multi-variant lines', 
   assert.equal(findCartItem(blocks, '3').matches.length, 0);
 });
 
-await runTests();
-console.log(
-  `\n${failures === 0 ? '✅ All unit tests passed' : `❌ ${failures} unit test(s) failed`}\n`,
-);
-process.exit(failures === 0 ? 0 : 1);
+// ─── idle browser close ──────────────────────────────────────────────────────
+
+test('idleMsFrom: five minutes by default, 0 turns it off', () => {
+  assert.equal(idleMsFrom(undefined), 300000);
+  assert.equal(idleMsFrom(''), 300000);
+  assert.equal(idleMsFrom('soon'), 300000);
+  assert.equal(idleMsFrom('-5'), 300000);
+  assert.equal(idleMsFrom('0'), 0);
+  assert.equal(idleMsFrom('60000'), 60000);
+});
+
+test('idleTimer: fires once the last call has been settled for the idle period', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let idles = 0;
+    const track = idleTimer(1000, () => idles++);
+
+    let finishSlow!: () => void;
+    const slow = track(() => new Promise<void>((resolve) => (finishSlow = resolve)));
+    await track(async () => {});
+    mock.timers.tick(5000);
+    assert.equal(idles, 0, 'never while a call is still in flight');
+
+    finishSlow();
+    await slow;
+    mock.timers.tick(999);
+    await track(async () => {});
+    mock.timers.tick(999);
+    assert.equal(idles, 0, 'a new call restarts the countdown');
+    mock.timers.tick(1);
+    assert.equal(idles, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('idleTimer: a failed call still counts as finished, and 0 never fires', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let idles = 0;
+    const track = idleTimer(1000, () => idles++);
+    await assert.rejects(
+      track(() => Promise.reject(new Error('boom'))),
+      /boom/,
+    );
+    mock.timers.tick(1000);
+    assert.equal(idles, 1);
+
+    const never = idleTimer(0, () => idles++);
+    await never(async () => {});
+    mock.timers.tick(10 ** 9);
+    assert.equal(idles, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+// ─── server lifecycle ────────────────────────────────────────────────────────
+
+test('the server exits when the client closes its stdin', { timeout: 15000 }, async () => {
+  // The interval stands in for the open browser, which is what keeps a real
+  // server alive after its stdin ends.
+  const keepAlive = 'data:text/javascript,setInterval(()=>{},1e9)';
+  const server = spawn(
+    process.execPath,
+    ['--import', 'tsx', '--import', keepAlive, 'src/index.ts'],
+    {
+      // No login check at startup, so this never launches the browser.
+      env: { ...process.env, SHOPEE_ACCOUNT_TOOLS: 'off' },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    },
+  );
+  const exited = once(server, 'exit');
+  const init = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 't', version: '0' },
+    },
+  };
+  try {
+    server.stdin.write(JSON.stringify(init) + '\n');
+    await once(server.stdout, 'data');
+    server.stdin.end();
+    const [code] = (await exited) as [number | null];
+    assert.equal(code, 0);
+  } finally {
+    server.kill('SIGKILL');
+  }
+});
+
+// ─── backing off ─────────────────────────────────────────────────────────────
+
+test('cooldownMsFrom: three minutes by default, 0 disables', () => {
+  assert.equal(cooldownMsFrom(undefined), 180000);
+  assert.equal(cooldownMsFrom('never'), 180000);
+  assert.equal(cooldownMsFrom('0'), 0);
+  assert.equal(cooldownMsFrom('600000'), 600000);
+});
+
+test('an anti-bot rejection pauses every later call until the cooldown ends', async () => {
+  mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 0, 1) });
+  try {
+    let loads = 0;
+    const opts = {
+      capture: async () => (++loads === 1 ? { error: 90309999 } : { error: 0 }),
+      checkLogin: loggedIn,
+    };
+    await assert.rejects(() => shopeeCapture('https://x', 'pdp', opts), /captcha/);
+
+    await assert.rejects(
+      () => shopeeCapture('https://x', 'pdp', opts),
+      /Try again in 3 min \(after /,
+    );
+    assert.equal(loads, 1, 'the paused call never reached Shopee');
+
+    mock.timers.tick(120001);
+    assert.throws(assertNotCoolingDown, /Try again in 1 min/);
+    mock.timers.tick(60000);
+    assert.deepEqual(await shopeeCapture('https://x', 'pdp', opts), { error: 0 });
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('a signed-out anti-bot rejection asks for a login and starts no pause', async () => {
+  const opts = { capture: async () => ({ error: 90309999 }), checkLogin: loggedIn };
+  await assert.rejects(
+    () => checkShopeeJson({ error: 90309999 }, 'pdp', async () => false),
+    ShopeeAuthRequiredError,
+  );
+  assert.doesNotThrow(assertNotCoolingDown);
+  await assert.rejects(() => shopeeCapture('https://x', 'pdp', opts), /captcha/);
+});
+
+test('three timed-out calls in a row start the pause; a success in between does not', async () => {
+  let healthy = false;
+  let loads = 0;
+  const opts = {
+    capture: async () => {
+      loads++;
+      if (!healthy) throw new Error('Timeout 60000ms exceeded');
+      return { error: 0 };
+    },
+    checkLogin: loggedIn,
+  };
+  const timeOut = () => assert.rejects(() => shopeeCapture('https://x', 'pdp', opts));
+
+  await timeOut();
+  await timeOut();
+  healthy = true;
+  await shopeeCapture('https://x', 'pdp', opts);
+  healthy = false;
+  await timeOut();
+  await timeOut();
+  assert.doesNotThrow(assertNotCoolingDown, 'the success reset the count');
+
+  await timeOut();
+  loads = 0;
+  await assert.rejects(() => shopeeCapture('https://x', 'pdp', opts), /Paused after/);
+  assert.equal(loads, 0);
+});
+
+test('spaceWrites: the first write goes at once, later ones queue a gap apart', async () => {
+  mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 10 ** 12 });
+  try {
+    const done: string[] = [];
+    await spaceWrites(2000, 0);
+    void spaceWrites(2000, 0).then(() => done.push('second'));
+    void spaceWrites(2000, 0).then(() => done.push('third'));
+
+    mock.timers.tick(1999);
+    await Promise.resolve();
+    assert.deepEqual(done, []);
+    mock.timers.tick(1);
+    await new Promise(setImmediate);
+    assert.deepEqual(done, ['second']);
+    mock.timers.tick(2000);
+    await new Promise(setImmediate);
+    assert.deepEqual(done, ['second', 'third']);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+// ─── with-voucher prices ─────────────────────────────────────────────────────
+
+test('voucherPrice: splits the headline price into without and with the shop voucher', () => {
+  const price = { single_value: 29577200000, range_min: -1, range_max: -1 };
+  const shop_voucher = { voucher_code: 'SVC-1', voucher_discount: 914800000 };
+  assert.deepEqual(
+    voucherPrice({ price, final_price_info: { final_price_vouchers: { shop_voucher } } }),
+    { price: 30492000000, withVoucher: 29577200000, code: 'SVC-1' },
+  );
+  assert.equal(voucherPrice({ price }), undefined);
+  assert.equal(voucherPrice({ price, final_price_info: null }), undefined);
+});
+
+test('search cards: a voucher price is shown beside the price everyone pays', () => {
+  const card = (display: object) => ({
+    itemid: 1,
+    shopid: 2,
+    item_card_displayed_asset: { name: 'Mouse' },
+    item_data: { item_card_display_price: display },
+  });
+  const [withVoucher, plain] = flattenSearchItems([
+    card({ price: 29577200000, applied_product_promo_price: 30492000000 }),
+    card({ price: 30492000000, applied_product_promo_price: 30492000000 }),
+  ] as SearchItem[]);
+  assert.equal(withVoucher.price, 30492000000);
+  assert.equal(withVoucher.priceWithVoucher, 29577200000);
+  assert.equal(plain.price, 30492000000);
+  assert.equal(plain.priceWithVoucher, undefined);
+
+  const text = formatResultList([withVoucher, plain], {
+    title: 't',
+    page: 1,
+    limit: 5,
+    totalCount: 2,
+    nomore: true,
+  });
+  assert.match(text, /💰 Rp304\.920 \| 🎟 Rp295\.772 with shop voucher/);
+  assert.equal(text.match(/with shop voucher/g)?.length, 1);
+});
+
+// ─── structured output ───────────────────────────────────────────────────────
+
+const mousePdp = {
+  item: {
+    item_id: 47060432055,
+    shop_id: 78730497,
+    title: 'Mouse Wireless',
+    currency: 'IDR',
+    brand: 'ProtoArc',
+    condition: 1,
+    item_rating: { rating_star: 4.87, rating_count: [] },
+    categories: [{ display_name: 'Komputer' }, { display_name: 'Mouse' }],
+    stock: 120,
+    shop_location: 'KOTA JAKARTA PUSAT',
+  },
+  product_price: {
+    price: { single_value: 29577200000, range_min: -1, range_max: -1 },
+    price_before_discount: { single_value: 48800000000, range_min: -1, range_max: -1 },
+    final_price_info: {
+      final_price_vouchers: {
+        shop_voucher: { voucher_code: 'SVC-1', voucher_discount: 914800000 },
+      },
+    },
+  },
+  product_review: { total_rating_count: 1234, sold_count_display: '1,2rb' },
+  product_shipping: {
+    shipping_fee_info: {
+      ship_from_location: 'Jakarta',
+      price: { single_value: -1, range_min: 900000000, range_max: 1900000000 },
+    },
+  },
+  shop_detailed: {
+    shopid: 78730497,
+    name: 'ProtoArc Official',
+    rating_star: 4.9,
+    is_official_shop: true,
+  },
+} as unknown as NonNullable<PdpResponse['data']>;
+
+test('summarizeProduct: prices in whole units, with the voucher kept apart', () => {
+  const p = summarizeProduct(mousePdp);
+  assert.deepEqual(z.object(productShape).parse(p), p, 'matches the advertised output schema');
+  assert.equal(p.price, 304920);
+  assert.equal(p.priceWithVoucher, 295772);
+  assert.equal(p.priceBeforeDiscount, 488000);
+  assert.equal(p.discountPercent, 38);
+  assert.equal(p.priceMax, null);
+  assert.deepEqual(
+    [
+      p.rating,
+      p.ratingCount,
+      p.sold,
+      p.stock,
+      p.condition,
+      p.shopName,
+      p.shopeeMall,
+      p.shippingFee,
+    ],
+    [4.87, 1234, '1,2rb', 120, 'new', 'ProtoArc Official', true, 9000],
+  );
+  assert.equal(p.url.endsWith('/product/78730497/47060432055'), true);
+});
+
+test('summarizeProduct: a variant price range, and blanks as null', () => {
+  const p = summarizeProduct({
+    item: { item_id: 1, shop_id: 2, title: 'T' },
+    product_price: { price: { single_value: -1, range_min: 1000000000, range_max: 2500000000 } },
+  } as NonNullable<PdpResponse['data']>);
+  assert.deepEqual([p.price, p.priceMax], [10000, 25000]);
+  assert.deepEqual(
+    [p.priceBeforeDiscount, p.discountPercent, p.priceWithVoucher, p.rating, p.stock, p.shopName],
+    [null, null, null, null, null, null],
+  );
+  assert.equal(p.condition, 'unknown');
+});
+
+test('formatProduct: renders the summary', () => {
+  const text = formatProduct(mousePdp, summarizeProduct(mousePdp));
+  assert.match(text, /💰 \*\*Price:\*\* Rp304\.920 ~~Rp488\.000~~ \(-38%\)/);
+  assert.match(text, /🎟 \*\*With shop voucher:\*\* Rp295\.772 \(code `SVC-1`\)/);
+  assert.match(text, /⭐ Rating: 4\.87 \(1\.234 reviews\)/);
+  assert.match(text, /🗂 Category: Komputer › Mouse/);
+  assert.match(text, /💸 Shipping fee: Rp9\.000 – Rp19\.000/);
+});
+
+test('a tool with an output schema returns its data as structuredContent beside the text', async () => {
+  const server = new McpServer({ name: 't', version: '0' });
+  const config = {
+    description: 'd',
+    inputSchema: { fail: z.boolean() },
+    outputSchema: { n: z.number() },
+    annotations: {},
+  };
+  tool(server, 'count', config, async ({ fail }) => {
+    if (fail) throw new Error('nope');
+    return { text: 'three', data: { n: 3 } };
+  });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: 'c', version: '0' });
+  await Promise.all([server.connect(a), client.connect(b)]);
+
+  const ok = await client.callTool({ name: 'count', arguments: { fail: false } });
+  assert.deepEqual(ok.structuredContent, { n: 3 });
+  assert.deepEqual(ok.content, [{ type: 'text', text: 'three' }]);
+
+  const failed = await client.callTool({ name: 'count', arguments: { fail: true } });
+  assert.equal(failed.isError, true);
+  assert.deepEqual(failed.content, [{ type: 'text', text: '❌ Error: nope' }]);
+});
+
+test('resultData: whole-unit prices, matching the advertised output schema', () => {
+  const legacy = resultData({
+    itemid: 1,
+    shopid: 2,
+    name: 'Laptop',
+    price: 1500000000000,
+    priceMin: 1500000000000,
+    priceMax: 1800000000000,
+    priceBeforeDiscount: 2000000000000,
+    currency: 'IDR',
+    ratingStar: 4.8,
+    sold: 321,
+    shopLocation: 'Jakarta',
+  });
+  assert.deepEqual(z.object(searchShape).shape.results.element.parse(legacy), legacy);
+  assert.deepEqual(
+    [legacy.price, legacy.priceMax, legacy.priceBeforeDiscount, legacy.sold, legacy.itemId],
+    [15000000, 18000000, 20000000, '321', '1'],
+  );
+
+  const card = resultData({
+    itemid: 3,
+    shopid: 4,
+    name: 'Mouse',
+    price: 30492000000,
+    priceWithVoucher: 29577200000,
+    soldText: '10RB+ terjual',
+  });
+  assert.deepEqual(
+    [card.price, card.priceMax, card.priceWithVoucher, card.rating, card.sold, card.location],
+    [304920, null, 295772, null, '10RB+ terjual', null],
+  );
+});
+
+// ─── shop search ─────────────────────────────────────────────────────────────
+
+test('formatShopResult: name, badges, stats, and the location from its listings', () => {
+  const text = formatShopResult(
+    {
+      shopid: 37146675,
+      username: 'logitechstore',
+      shopname: 'Logitech Official Shop',
+      follower_count: 674596,
+      products: 175,
+      shop_rating: 4.913602,
+      response_rate: 99,
+      response_time: 4944,
+      is_official_shop: true,
+      items: [{ item_basic: {} }, { item_basic: { shop_location: 'KOTA JAKARTA PUSAT' } }],
+    },
+    1,
+  );
+  assert.equal(
+    text,
+    [
+      '1. **Logitech Official Shop** [Shopee Mall] — @logitechstore',
+      '   ⭐ 4.9 | 👥 674.596 followers | 📦 175 products | 💬 99% response (~1 h) | 📍 KOTA JAKARTA PUSAT',
+      '   🆔 Shop ID: `37146675` | 🔗 https://shopee.co.id/logitechstore',
+    ].join('\n'),
+  );
+});
+
+test('formatShopResult: a bare shop still gets a name and a working link', () => {
+  assert.equal(
+    formatShopResult({ shopid: 9 }, 3),
+    '3. **Shop 9**\n   🆔 Shop ID: `9` | 🔗 https://shopee.co.id/shop/9',
+  );
+});
+
+// ─── compare_products ────────────────────────────────────────────────────────
+
+test('parseProductRef: a "shopId/itemId" pair or any product URL', () => {
+  const ids = { shopId: '78730497', itemId: '47060432055' };
+  assert.deepEqual(parseProductRef('78730497/47060432055'), ids);
+  assert.deepEqual(parseProductRef(' 78730497 . 47060432055 '), ids);
+  assert.deepEqual(parseProductRef('https://shopee.co.id/product/78730497/47060432055'), ids);
+  assert.deepEqual(parseProductRef('https://shopee.co.id/Mouse-i.78730497.47060432055?sp=1'), ids);
+  assert.equal(parseProductRef('47060432055'), null);
+  assert.equal(parseProductRef('mouse wireless'), null);
+});
+
+test('formatComparison: one column per product, cheapest by reachable price', () => {
+  const voucher = summarizeProduct(mousePdp);
+  const plain = {
+    ...voucher,
+    itemId: '2',
+    title: 'Plain | Mouse',
+    price: 299000,
+    priceWithVoucher: null,
+    priceBeforeDiscount: null,
+    discountPercent: null,
+    rating: null,
+    stock: null,
+    freeShipping: true,
+  };
+  const lines = formatComparison([voucher, plain]).split('\n');
+  const row = (label: string) => lines.find((l) => l.startsWith(`| ${label} |`));
+
+  assert.equal(lines[2], '| | #1 | #2 |');
+  assert.equal(row('Product'), '| Product | Mouse Wireless | Plain / Mouse |');
+  assert.equal(row('Price'), '| Price | Rp304.920 | Rp299.000 |');
+  assert.equal(row('With shop voucher'), '| With shop voucher | Rp295.772 | — |');
+  assert.equal(row('Discount'), '| Discount | -38% (was Rp488.000) | — |');
+  assert.equal(row('Rating'), '| Rating | ⭐ 4.87 (1.234) | — |');
+  assert.equal(row('Stock'), '| Stock | 120 | — |');
+  assert.equal(
+    row('Shipping'),
+    '| Shipping | from Rp9.000, ships from Jakarta | free shipping, ships from Jakarta |',
+  );
+  assert.equal(
+    lines.at(-1),
+    '💰 Lowest price: #1 at Rp295.772 with its shop voucher. Shipping is not included.',
+  );
+});
