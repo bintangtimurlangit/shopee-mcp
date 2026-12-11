@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { endCooldownIfClear, resetCooldown } from '../api/client.js';
 import {
   hasContext,
+  HEADLESS,
   isLoggedIn,
   pollUntil,
   withPage,
@@ -112,7 +113,7 @@ export function registerStatusTools(server: McpServer): void {
                 'Ask the user to solve the captcha in the browser window, then call login again.')
           );
         }
-        if (process.env.SHOPEE_HEADLESS === 'true') {
+        if (HEADLESS) {
           return (
             '🔒 The browser runs headless (SHOPEE_HEADLESS=true), so there is no window to sign in with. ' +
             'Quit the MCP client and run `npx -y @bintangtimurlangit/shopee-mcp login` in a terminal.'

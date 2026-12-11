@@ -338,11 +338,11 @@ test('flattenSearchItems: handles a response mixing both shapes', () => {
 // ─── formatPrice ────────────────────────────────────────────────────────────
 
 test('formatPrice: divides by 100000 and formats IDR with Rp prefix', () => {
-  assert.equal(formatPrice(15000000000), 'Rp150.000');
+  assert.equal(formatPrice(15000000000, 'IDR'), 'Rp150.000');
 });
 
 test('formatPrice: rounds fractional amounts', () => {
-  assert.equal(formatPrice(15000050000), 'Rp150.001');
+  assert.equal(formatPrice(15000050000, 'IDR'), 'Rp150.001');
 });
 
 test('formatPrice: renders MYR with RM and two decimals', () => {
@@ -974,9 +974,9 @@ test('flashStockText: claimed vs. allocated, and sold out', () => {
 test('formatDateTime: renders in the given storefront timezone', () => {
   // 2026-09-29 11:00 UTC is 18:00 in Jakarta.
   // The month abbreviation ("Sep"/"Sept") varies with the runtime's ICU data.
-  assert.match(formatDateTime(1790679600, 'Asia/Jakarta'), /^29 Sept? 2026, 18:00$/);
-  assert.match(formatDateTime(1790679600, 'Asia/Jakarta', false), /^29 Sept?,? 18:00$/);
-  assert.match(formatDateTime(1790679600, 'America/Sao_Paulo', false), /^29 Sept?,? 08:00$/);
+  assert.match(formatDateTime(1790679600, true, 'Asia/Jakarta'), /^29 Sept? 2026, 18:00$/);
+  assert.match(formatDateTime(1790679600, false, 'Asia/Jakarta'), /^29 Sept?,? 18:00$/);
+  assert.match(formatDateTime(1790679600, false, 'America/Sao_Paulo'), /^29 Sept?,? 08:00$/);
 });
 
 test('counts follow the storefront locale, not a hardcoded Indonesian one', () => {

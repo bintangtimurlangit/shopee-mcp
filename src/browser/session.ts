@@ -74,7 +74,7 @@ export const PROFILE_DIR =
 // Shopee detects headless even with fingerprint patches, so we run HEADED by
 // default (needs a display: WSLg, a desktop X server, or xvfb for servers).
 // Set SHOPEE_HEADLESS=true only to experiment.
-const HEADLESS = process.env.SHOPEE_HEADLESS === 'true';
+export const HEADLESS = process.env.SHOPEE_HEADLESS === 'true';
 
 // NOTE(audit Bug 6): this Windows Chrome/124 UA contradicts CloakBrowser's own
 // fingerprint (current Chromium, real host platform). Dropping it is probably

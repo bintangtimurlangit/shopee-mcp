@@ -213,12 +213,11 @@ const BREAKDOWN_LABELS: Record<string, string> = {
 
 /** Copy out the whitelisted fields. The address, phone, name and payment data are never read. */
 export function checkoutPreviewFrom(res: CheckoutGetResponse): CheckoutPreview {
-  const d = res;
-  const price = d.checkout_price_data ?? {};
-  const shoporders = d.shoporders ?? [];
+  const price = res.checkout_price_data ?? {};
+  const shoporders = res.shoporders ?? [];
 
   const shops = shoporders.map((so, i) => {
-    const shipping = (d.shipping_orders ?? []).find((s) => s.shoporder_indexes?.includes(i));
+    const shipping = (res.shipping_orders ?? []).find((s) => s.shoporder_indexes?.includes(i));
     const channel =
       shipping?.selected_logistic_channelid !== undefined
         ? shipping.logistics?.logistic_channels?.[String(shipping.selected_logistic_channelid)]
@@ -259,7 +258,7 @@ export function checkoutPreviewFrom(res: CheckoutGetResponse): CheckoutPreview {
   const chosen = shoporders
     .flatMap((so) => so.items ?? [])
     .flatMap((it) => (it.insurances ?? []).filter((ins) => ins.selected));
-  const promo = d.promotion_data;
+  const promo = res.promotion_data;
   const voucherDiscount = promo?.voucher_info?.discount_value ?? 0;
 
   return {
@@ -279,7 +278,7 @@ export function checkoutPreviewFrom(res: CheckoutGetResponse): CheckoutPreview {
         ? { code: promo?.voucher_info?.voucher_code ?? null, discount: voucherDiscount }
         : null,
     totalPayable: price.total_payable ?? 0,
-    canCheckout: d.can_checkout !== false,
+    canCheckout: res.can_checkout !== false,
   };
 }
 

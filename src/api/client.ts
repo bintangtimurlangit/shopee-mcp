@@ -148,7 +148,7 @@ export async function shopeeCapture<T>(
   // user waits for a full timeout only to be told to log in — long enough that MCP
   // clients abandon the request first and show their own "request timed out".
   assertNotCoolingDown();
-  if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
+  await requireLogin(checkLogin);
 
   return inTurn(async () => {
     // Again now that it is this call's turn: one ahead of it may have been blocked.

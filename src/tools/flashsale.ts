@@ -80,7 +80,7 @@ export function registerFlashSaleTools(server: McpServer): void {
         const lines: string[] = ['⚡ **Shopee Flash Sale**'];
         if (current) {
           lines.push(
-            `🕒 ${current.is_ongoing ? 'Now' : 'Next'}: ${formatDateTime(current.start_time, TIMEZONE, false)} – ${formatDateTime(current.end_time, TIMEZONE, false)} (${TIMEZONE})`,
+            `🕒 ${current.is_ongoing ? 'Now' : 'Next'}: ${formatDateTime(current.start_time, false)} – ${formatDateTime(current.end_time, false)} (${TIMEZONE})`,
           );
         }
         const upcoming = sessions.filter(
@@ -88,7 +88,7 @@ export function registerFlashSaleTools(server: McpServer): void {
         );
         if (upcoming.length) {
           lines.push(
-            `⏭ Upcoming: ${upcoming.map((s) => formatDateTime(s.start_time, TIMEZONE, false)).join(', ')}`,
+            `⏭ Upcoming: ${upcoming.map((s) => formatDateTime(s.start_time, false)).join(', ')}`,
           );
         }
         lines.push('');

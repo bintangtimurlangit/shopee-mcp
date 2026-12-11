@@ -1,7 +1,7 @@
 // ─── Search Types ─────────────────────────────────────────────────────────────
 // Shape of Shopee's /api/v4/search/search_items response (subset we use).
 
-export interface ItemRating {
+interface ItemRating {
   rating_star: number;
   rating_count: number[];
 }
@@ -33,7 +33,7 @@ export interface ItemBasic {
 // Observed live on shopee.com.my; both shapes are handled (see
 // flattenSearchItems), since which one a domain serves can change at any time.
 
-export interface CardDisplayPrice {
+interface CardDisplayPrice {
   /** Real amount × 100000, same scale as the legacy fields. */
   price: number;
   strikethrough_price?: number | null;
@@ -44,13 +44,13 @@ export interface CardDisplayPrice {
 }
 
 /** The shop voucher Shopee has folded into a displayed price. */
-export interface ShopVoucherHint {
+interface ShopVoucherHint {
   voucher_code?: string | null;
   /** Amount taken off, × 100000 like prices. */
   voucher_discount?: number | null;
 }
 
-export interface CardSoldCount {
+interface CardSoldCount {
   historical_sold_count?: number | null;
   monthly_sold_count?: number | null;
   /** Pre-formatted by Shopee, e.g. "20k+ sold". */
@@ -58,7 +58,7 @@ export interface CardSoldCount {
   monthly_sold_count_text?: string | null;
 }
 
-export interface CardItemData {
+interface CardItemData {
   itemid?: number;
   shopid?: number;
   item_card_display_price?: CardDisplayPrice | null;
@@ -68,7 +68,7 @@ export interface CardItemData {
   shop_data?: { shop_location?: string | null } | null;
 }
 
-export interface CardDisplayedAsset {
+interface CardDisplayedAsset {
   name?: string | null;
   shop_location?: string | null;
 }
@@ -135,7 +135,7 @@ export interface SearchResult {
 // ─── Product Detail Types ───────────────────────────────────────────────────
 // Subset of /api/v4/pdp/get_pc → data.
 
-export interface PdpCategory {
+interface PdpCategory {
   display_name: string;
 }
 
@@ -213,7 +213,7 @@ export interface PdpProductPrice {
 }
 
 /** /api/v4/pdp/get_pc → data.product_review — where the sold/review counts live. */
-export interface PdpProductReview {
+interface PdpProductReview {
   total_rating_count?: number;
   cmt_count?: number;
   /** Human-formatted sold counts, e.g. "355", "1,2rb". */
@@ -243,7 +243,7 @@ export interface PdpAttribute {
   id?: number | null;
 }
 
-export interface PdpChannel {
+interface PdpChannel {
   name: string;
   price?: PdpPriceValue;
   channel_delivery_info?: { edt_text?: string | null } | null;

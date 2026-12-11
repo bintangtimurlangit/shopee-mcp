@@ -49,7 +49,7 @@ export function amount(raw: unknown): number | null {
 }
 
 /** Render a raw Shopee price (real amount × 100000) for display. */
-export function formatPrice(raw: number, currency = 'IDR'): string {
+export function formatPrice(raw: number, currency: string): string {
   const amount = raw / 100000;
   const fmt = CURRENCY_FORMATS[currency];
   // Unknown currency: show the code rather than guess at a symbol or precision.
@@ -80,8 +80,8 @@ export function formatCount(n: number): string {
 /** "29 Sep 2026, 18:00" in the storefront's timezone; `withYear: false` drops the year. */
 export function formatDateTime(
   unixSeconds: number,
-  timeZone: string = TIMEZONE,
   withYear = true,
+  timeZone: string = TIMEZONE,
 ): string {
   return new Intl.DateTimeFormat('en-GB', {
     timeZone,
