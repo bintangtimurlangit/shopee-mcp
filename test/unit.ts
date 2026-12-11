@@ -68,6 +68,10 @@ import {
   resetCooldown,
   spaceWrites,
 } from '../src/api/client.js';
+import { parseLockTarget } from '../src/profile-lock.js';
+import { nodeCheck, displayCheck, cacheCheck, formatReport } from '../src/doctor.js';
+import { staleBuilds, cacheRoot } from '../src/browser-cache.js';
+import { pollUntil } from '../src/tools/status.js';
 
 // The anti-bot pause is module state; one test tripping it must not block the next.
 afterEach(resetCooldown);
@@ -1806,4 +1810,80 @@ test('formatComparison: one column per product, cheapest by reachable price', ()
     lines.at(-1),
     '💰 Lowest price: #1 at Rp295.772 with its shop voucher. Shipping is not included.',
   );
+});
+
+// ─── onboarding: profile lock, doctor, browser cache, login wait ─────────────
+
+test('parseLockTarget: hostname may contain dashes; junk is rejected', () => {
+  assert.deepEqual(parseLockTarget('my-mac-book.local-4242'), {
+    host: 'my-mac-book.local',
+    pid: 4242,
+  });
+  assert.equal(parseLockTarget('nohyphen'), null);
+  assert.equal(parseLockTarget('host-abc'), null);
+  assert.equal(parseLockTarget('-12'), null);
+});
+
+test('doctor: node and display checks', () => {
+  assert.equal(nodeCheck('20.11.0', '>=18.0.0').status, 'ok');
+  const old = nodeCheck('16.20.0', '>=18.0.0');
+  assert.equal(old.status, 'fail');
+  assert.ok(old.fix?.includes('18'));
+  assert.equal(displayCheck('darwin', {}).status, 'ok');
+  assert.equal(displayCheck('linux', { DISPLAY: ':0' }).status, 'ok');
+  assert.equal(displayCheck('linux', { WAYLAND_DISPLAY: 'wayland-0' }).status, 'ok');
+  assert.ok(displayCheck('linux', {}).fix?.includes('xvfb-run'));
+  assert.equal(displayCheck('linux', { SHOPEE_HEADLESS: 'true' }).status, 'skip');
+});
+
+test('staleBuilds: everything but the current build, nothing when none is current', () => {
+  const entries = [
+    'chromium-145.0.1',
+    'chromium-146.0.2-pro',
+    '.welcome_shown',
+    'chromium-144.0.9',
+  ];
+  assert.deepEqual(staleBuilds(entries, '/c/.cloakbrowser/chromium-146.0.2-pro'), [
+    'chromium-145.0.1',
+    'chromium-144.0.9',
+  ]);
+  assert.deepEqual(staleBuilds(entries, null), []);
+  assert.deepEqual(staleBuilds(['chromium-1'], '/x/chromium-1'), []);
+  assert.equal(cacheRoot({ CLOAKBROWSER_CACHE_DIR: '/custom' }), '/custom');
+});
+
+test('doctor: cache check marks current and unused builds and offers a prune', () => {
+  const mb = 1024 * 1024;
+  const check = cacheCheck([
+    { name: 'chromium-145', bytes: 352 * mb, current: false, stale: true },
+    { name: 'chromium-146', bytes: 350 * mb, current: true, stale: false },
+  ]);
+  assert.equal(check.status, 'warn');
+  assert.ok(check.detail.includes('chromium-146  350 MB  (current)'));
+  assert.ok(check.detail.includes('chromium-145  352 MB  (unused)'));
+  assert.ok(check.fix?.includes('install --prune') && check.fix.includes('352 MB'));
+  assert.equal(
+    cacheCheck([{ name: 'chromium-146', bytes: 1, current: true, stale: false }]).status,
+    'ok',
+  );
+});
+
+test('doctor: report shows fixes and counts failures', () => {
+  const out = formatReport([
+    { label: 'Node.js', status: 'ok', detail: 'v20' },
+    { label: 'Display', status: 'fail', detail: 'none', fix: 'use xvfb-run' },
+  ]);
+  assert.ok(out.includes('✗ Display'));
+  assert.ok(out.includes('    use xvfb-run'));
+  assert.ok(out.endsWith('1 problem(s) found.'));
+});
+
+test('pollUntil: resolves on success, times out, and stops on abort', async () => {
+  let calls = 0;
+  assert.equal(await pollUntil(async () => ++calls >= 3, { timeoutMs: 1000, intervalMs: 5 }), true);
+  assert.equal(calls, 3);
+  assert.equal(await pollUntil(async () => false, { timeoutMs: 30, intervalMs: 10 }), false);
+  const ac = new AbortController();
+  ac.abort();
+  assert.equal(await pollUntil(async () => true, { timeoutMs: 1000, signal: ac.signal }), false);
 });

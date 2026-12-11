@@ -21,7 +21,10 @@ export class ShopeeAPIError extends Error {
 export class ShopeeAuthRequiredError extends ShopeeAPIError {
   override name = 'ShopeeAuthRequiredError';
   constructor() {
-    super('Shopee needs a signed-in session. Run `npm run login` once, then retry.');
+    super(
+      'Shopee needs a signed-in session. Call the `login` tool (or run ' +
+        '`npx -y @bintangtimurlangit/shopee-mcp login`) to sign in, then retry.',
+    );
   }
 }
 

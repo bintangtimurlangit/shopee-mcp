@@ -14,9 +14,9 @@ function errorText(err: unknown): string {
     setLoggedIn(false);
     return (
       '🔒 Not signed in to Shopee.\n\n' +
-      'Shopee blocks anonymous product requests. Run this once in the project folder:\n' +
-      '`npm run login`\n\n' +
-      'A Chromium window opens — log into your Shopee account, then come back and press Enter. ' +
+      "Shopee blocks anonymous product requests. Call the `login` tool: it opens Shopee's sign-in " +
+      'page in the browser window this server already has open. (Or quit the MCP client and run ' +
+      '`npx -y @bintangtimurlangit/shopee-mcp login` in a terminal.)\n\n' +
       'The session is saved and reused; retry your request afterwards.'
     );
   }

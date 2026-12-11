@@ -4,7 +4,12 @@ import type {
   ShapeOutput,
   ZodRawShapeCompat,
 } from '@modelcontextprotocol/sdk/server/zod-compat.js';
-import type { ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
+import type { RequestHandlerExtra } from '@modelcontextprotocol/sdk/shared/protocol.js';
+import type {
+  ServerNotification,
+  ServerRequest,
+  ToolAnnotations,
+} from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
 import { spaceWrites } from '../api/client.js';
 import { BASE_URL } from '../browser/session.js';
@@ -26,14 +31,17 @@ export function tool<S extends ZodRawShapeCompat>(
     outputSchema?: ZodRawShapeCompat;
     annotations: ToolAnnotations;
   },
-  handler: (args: ShapeOutput<S>) => Promise<string | ToolOutput>,
+  handler: (
+    args: ShapeOutput<S>,
+    extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
+  ) => Promise<string | ToolOutput>,
 ): RegisteredTool {
   const writes = config.annotations.readOnlyHint === false;
   // The SDK has validated `args` against `inputSchema` by the time this runs.
-  return server.registerTool<ZodRawShapeCompat, ZodRawShapeCompat>(name, config, (args) =>
+  return server.registerTool<ZodRawShapeCompat, ZodRawShapeCompat>(name, config, (args, extra) =>
     withErrorHandling(async () => {
       if (writes) await spaceWrites();
-      return handler(args as ShapeOutput<S>);
+      return handler(args as ShapeOutput<S>, extra);
     }),
   );
 }

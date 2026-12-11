@@ -162,6 +162,11 @@ function withLock<T>(fn: () => Promise<T>): Promise<T> {
   return trackActivity(() => run);
 }
 
+/** Run `fn` on the shared page under the page lock, e.g. to hold it while a person signs in. */
+export function withPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
+  return withLock(async () => fn(await getPage()));
+}
+
 export interface CaptureOptions {
   /** Substring the target /api/v4 response URL must contain. */
   apiMatch: string;
