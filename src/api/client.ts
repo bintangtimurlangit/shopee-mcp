@@ -73,6 +73,16 @@ export function assertNotCoolingDown(): void {
   );
 }
 
+// One Shopee call at a time, its verdict included. The page lock alone is not
+// enough: it frees the page as soon as a response is read, so the next queued
+// call would start loading before this one has been recognised as blocked.
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(fn: () => Promise<T>): Promise<T> {
+  const run = turn.then(fn, fn);
+  turn = run.catch(() => {});
+  return run;
+}
+
 // Account writes get a little air between them: a burst of adds, likes and
 // claims a second apart is not something a person does.
 let nextWriteAt = 0;
@@ -142,34 +152,38 @@ export async function shopeeCapture<T>(
   assertNotCoolingDown();
   if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
 
-  const deadline = Date.now() + TOTAL_BUDGET_MS;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      const json = (await capture(pageUrl, {
-        apiMatch,
-        timeoutMs: Math.min(timeoutMs, deadline - Date.now()),
-      })) as T;
-      await checkShopeeJson(json, apiMatch, checkLogin);
-      timeoutsInARow = 0;
-      return json;
-    } catch (e) {
-      if (e instanceof ShopeeAPIError) throw e;
-      const msg = e instanceof Error ? e.message : String(e);
-      if (!/timeout/i.test(msg)) {
-        throw new ShopeeAPIError(`Browser error loading ${apiMatch}: ${msg}`);
-      }
-      // A timeout usually means the anti-bot gate silently dropped the request, but a
-      // slow page load or transient network blip looks identical. Retry once before
-      // reporting "not logged in" so we don't misdiagnose a one-off hiccup — unless
-      // the session lapsed mid-request, in which case retrying only burns the budget.
-      const canRetry = attempt === 1 && deadline - Date.now() >= MIN_RETRY_MS;
-      if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
-      if (!canRetry) {
-        if (++timeoutsInARow >= TIMEOUTS_BEFORE_COOLDOWN) startCooldown();
-        throw new ShopeeAuthRequiredError();
+  return inTurn(async () => {
+    // Again now that it is this call's turn: one ahead of it may have been blocked.
+    assertNotCoolingDown();
+    const deadline = Date.now() + TOTAL_BUDGET_MS;
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const json = (await capture(pageUrl, {
+          apiMatch,
+          timeoutMs: Math.min(timeoutMs, deadline - Date.now()),
+        })) as T;
+        await checkShopeeJson(json, apiMatch, checkLogin);
+        timeoutsInARow = 0;
+        return json;
+      } catch (e) {
+        if (e instanceof ShopeeAPIError) throw e;
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/timeout/i.test(msg)) {
+          throw new ShopeeAPIError(`Browser error loading ${apiMatch}: ${msg}`);
+        }
+        // A timeout usually means the anti-bot gate silently dropped the request, but a
+        // slow page load or transient network blip looks identical. Retry once before
+        // reporting "not logged in" so we don't misdiagnose a one-off hiccup — unless
+        // the session lapsed mid-request, in which case retrying only burns the budget.
+        const canRetry = attempt === 1 && deadline - Date.now() >= MIN_RETRY_MS;
+        if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
+        if (!canRetry) {
+          if (++timeoutsInARow >= TIMEOUTS_BEFORE_COOLDOWN) startCooldown();
+          throw new ShopeeAuthRequiredError();
+        }
       }
     }
-  }
+  });
 }
 
 /**
@@ -183,13 +197,16 @@ export async function shopeeCaptureAll(
 ): Promise<CollectedResponse[]> {
   assertNotCoolingDown();
   await requireLogin();
-  const collected = await captureAll(pageUrl, opts);
-  for (const c of collected) {
-    if ((c.json as { error?: unknown } | null)?.error === ANTIBOT_ERROR) {
-      await checkShopeeJson(c.json, opts.apiMatches.find((m) => c.url.includes(m)) ?? c.url);
+  return inTurn(async () => {
+    assertNotCoolingDown();
+    const collected = await captureAll(pageUrl, opts);
+    for (const c of collected) {
+      if ((c.json as { error?: unknown } | null)?.error === ANTIBOT_ERROR) {
+        await checkShopeeJson(c.json, opts.apiMatches.find((m) => c.url.includes(m)) ?? c.url);
+      }
     }
-  }
-  return collected;
+    return collected;
+  });
 }
 
 /**

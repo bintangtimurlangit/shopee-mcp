@@ -1589,6 +1589,19 @@ test('an anti-bot rejection pauses every later call until the cooldown ends', as
   }
 });
 
+test('calls already queued for the page do not load it once the pause starts', async () => {
+  let loads = 0;
+  const capture = async () => (++loads === 1 ? { error: 90309999 } : { error: 0 });
+  const results = await Promise.allSettled(
+    [1, 2, 3].map(() => shopeeCapture('https://x', 'pdp', { capture, checkLogin: loggedIn })),
+  );
+  assert.equal(loads, 1, 'only the blocked call reached Shopee');
+  assert.deepEqual(
+    results.map((r) => r.status === 'rejected' && /captcha|Paused after/.test(String(r.reason))),
+    [true, true, true],
+  );
+});
+
 test('a signed-out anti-bot rejection asks for a login and starts no pause', async () => {
   const opts = { capture: async () => ({ error: 90309999 }), checkLogin: loggedIn };
   await assert.rejects(
