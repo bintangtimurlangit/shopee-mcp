@@ -268,6 +268,17 @@ test('formatPrice: renders TWD with NT$ and no decimals', () => {
   assert.equal(formatPrice(50000000, 'TWD'), 'NT$500');
 });
 
+test('formatPrice: THB and PHP show decimals only when the amount has them', () => {
+  assert.equal(formatPrice(129000000, 'THB'), '฿1,290');
+  assert.equal(formatPrice(1250000, 'THB'), '฿12.5');
+  assert.equal(formatPrice(129900000, 'PHP'), '₱1,299');
+});
+
+test('formatPrice: VND has no decimals, BRL always two with a decimal comma', () => {
+  assert.equal(formatPrice(1500000000, 'VND'), '₫15.000');
+  assert.equal(formatPrice(1990000, 'BRL'), 'R$19,90');
+});
+
 test('formatPrice: falls back to "CURRENCY amount" for an unmapped currency', () => {
   assert.equal(formatPrice(500000000, 'USD'), 'USD 5.000');
 });
@@ -463,8 +474,31 @@ test('regionFor: .tw domains get Taiwanese locale/timezone/currency', () => {
   });
 });
 
-test('regionFor: an unmapped domain falls back to the Indonesian defaults', () => {
+test('regionFor: Thailand, Vietnam, the Philippines and Brazil', () => {
+  assert.deepEqual(regionFor('shopee.co.th'), {
+    locale: 'th-TH',
+    timezone: 'Asia/Bangkok',
+    currency: 'THB',
+  });
   assert.deepEqual(regionFor('shopee.vn'), {
+    locale: 'vi-VN',
+    timezone: 'Asia/Ho_Chi_Minh',
+    currency: 'VND',
+  });
+  assert.deepEqual(regionFor('shopee.ph'), {
+    locale: 'en-PH',
+    timezone: 'Asia/Manila',
+    currency: 'PHP',
+  });
+  assert.deepEqual(regionFor('shopee.com.br'), {
+    locale: 'pt-BR',
+    timezone: 'America/Sao_Paulo',
+    currency: 'BRL',
+  });
+});
+
+test('regionFor: an unmapped domain falls back to the Indonesian defaults', () => {
+  assert.deepEqual(regionFor('shopee.com.mx'), {
     locale: 'id-ID',
     timezone: 'Asia/Jakarta',
     currency: 'IDR',

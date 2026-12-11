@@ -10,6 +10,8 @@ interface CurrencyFormat {
   symbol: string;
   locale: string;
   decimals: number;
+  /** Fewer decimals allowed when the amount is whole (฿199, not ฿199.00). */
+  minDecimals?: number;
 }
 
 const CURRENCY_FORMATS: Record<string, CurrencyFormat> = {
@@ -17,6 +19,10 @@ const CURRENCY_FORMATS: Record<string, CurrencyFormat> = {
   MYR: { symbol: 'RM', locale: 'en-MY', decimals: 2 },
   SGD: { symbol: 'S$', locale: 'en-SG', decimals: 2 },
   TWD: { symbol: 'NT$', locale: 'zh-TW', decimals: 0 },
+  THB: { symbol: '฿', locale: 'th-TH', decimals: 2, minDecimals: 0 },
+  VND: { symbol: '₫', locale: 'vi-VN', decimals: 0 },
+  PHP: { symbol: '₱', locale: 'en-PH', decimals: 2, minDecimals: 0 },
+  BRL: { symbol: 'R$', locale: 'pt-BR', decimals: 2 },
 };
 
 /** Render a raw Shopee price (real amount × 100000) for display. */
@@ -26,7 +32,7 @@ export function formatPrice(raw: number, currency = 'IDR'): string {
   // Unknown currency: show the code rather than guess at a symbol or precision.
   if (!fmt) return `${currency} ${formatCount(amount)}`;
   return `${fmt.symbol}${amount.toLocaleString(fmt.locale, {
-    minimumFractionDigits: fmt.decimals,
+    minimumFractionDigits: fmt.minDecimals ?? fmt.decimals,
     maximumFractionDigits: fmt.decimals,
   })}`;
 }
