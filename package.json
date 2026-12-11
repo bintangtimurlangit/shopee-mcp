@@ -43,7 +43,7 @@
     "*.ts": "eslint --fix"
   },
   "files": [
-    "build",
+    "build/**/*.js",
     ".env.example",
     "docs",
     "CHANGELOG.md",

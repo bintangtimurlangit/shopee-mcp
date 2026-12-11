@@ -73,6 +73,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 - Support for Node.js 18 and 20.
 - The `playwright` dependency, replaced by `playwright-core`.
 - The `dotenv` dependency. Node reads the `.env` file of a source checkout itself.
+- Source maps and type declarations from the npm package, which is a CLI rather than a library. The package is 83 kB, down from 85 kB in 0.3.0.
 
 ## [0.3.0] - 2026-09-29
 
