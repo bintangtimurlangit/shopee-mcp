@@ -304,7 +304,10 @@ export function formatComparison(products: ProductSummary[]): string {
     '',
     `| | ${products.map((_, i) => `#${i + 1}`).join(' | ')} |`,
     `|---|${products.map(() => '---').join('|')}|`,
-    ...rows.map(([label, cell]) => `| ${label} | ${products.map(cell).join(' | ')} |`),
+    ...rows
+      .map(([label, cell]) => [label, products.map(cell)] as const)
+      .filter(([, cells]) => cells.some((c) => c !== '—'))
+      .map(([label, cells]) => `| ${label} | ${cells.join(' | ')} |`),
     '',
     `💰 Lowest price: #${products.indexOf(cheapest) + 1} at ${money(cheapest, best(cheapest))}` +
       (cheapest.priceWithVoucher === null ? '' : ' with its shop voucher') +

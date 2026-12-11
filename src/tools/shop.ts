@@ -87,7 +87,7 @@ export function formatShopResult(u: SearchUser, rank: number): string {
     is_preferred_plus_seller: Boolean(u.ps_plus),
   });
   return [
-    `${rank}. **${u.shopname || u.username || `Shop ${u.shopid}`}**${badges}${u.username ? ` — @${u.username}` : ''}`,
+    `${rank}. **${u.shopname?.trim() || u.username || `Shop ${u.shopid}`}**${badges}${u.username ? ` — @${u.username}` : ''}`,
     stats.length ? `   ${stats.join(' | ')}` : '',
     `   🆔 Shop ID: \`${u.shopid}\` | 🔗 ${BASE_URL}/${u.username || `shop/${u.shopid}`}`,
   ]
