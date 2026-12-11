@@ -81,7 +81,7 @@ import {
 } from '../src/api/client.js';
 import { parseLockTarget } from '../src/profile-lock.js';
 import { nodeCheck, displayCheck, cacheCheck, formatReport } from '../src/doctor.js';
-import { staleBuilds, cacheRoot } from '../src/browser-cache.js';
+import { pruneBuilds, staleBuilds, cacheRoot } from '../src/browser-cache.js';
 import { explainProfileInUse, pollUntil } from '../src/tools/status.js';
 import {
   categoryPath,
@@ -2078,8 +2078,24 @@ test('staleBuilds: everything but the current build, nothing when none is curren
     'chromium-144.0.9',
   ]);
   assert.deepEqual(staleBuilds(entries, null), []);
-  assert.deepEqual(staleBuilds(['chromium-1'], '/x/chromium-1'), []);
+  assert.deepEqual(staleBuilds(['chromium-1.2'], '/x/chromium-1.2'), []);
   assert.equal(cacheRoot({ CLOAKBROWSER_CACHE_DIR: '/custom' }), '/custom');
+});
+
+test('prune: only finished builds count, and nothing goes while a browser is running', () => {
+  const entries = [
+    'chromium-145.0.7632.109.2',
+    'chromium-146.0.7680.177.5.partial-1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed', // mid-download
+    'chromium-1140', // Playwright's, in a shared cache folder
+    'chromium-146.0.7680.177.5-pro',
+    'chromium-144.0.1-pro',
+  ];
+  assert.deepEqual(staleBuilds(entries, '/c/chromium-146.0.7680.177.5-pro'), [
+    'chromium-145.0.7632.109.2',
+    'chromium-144.0.1-pro',
+  ]);
+  // A running browser may have been started from a build that is no longer current.
+  assert.throws(() => pruneBuilds({ host: 'laptop', pid: 4242 }), /pid 4242.*Nothing was deleted/);
 });
 
 test('doctor: cache check marks current and unused builds and offers a prune', () => {

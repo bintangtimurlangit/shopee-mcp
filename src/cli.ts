@@ -28,7 +28,7 @@ Not installed globally? Run any command as: npx -y @bintangtimurlangit/shopee-mc
 With an MCP client running, ask your agent to log in instead: it uses the server's own window.`;
 
 async function install(prune: boolean): Promise<void> {
-  await import('./browser/session.js'); // installs the update-notice filter
+  const { PROFILE_DIR } = await import('./browser/session.js'); // also installs the update-notice filter
   const { binaryInfo, ensureBinary } = await import('cloakbrowser');
   const info = binaryInfo();
   if (info.installed) {
@@ -46,7 +46,8 @@ async function install(prune: boolean): Promise<void> {
   // Pruning runs only after the current build is confirmed, so it can't leave
   // the user without a browser.
   const { pruneBuilds, megabytes, cacheRoot } = await import('./browser-cache.js');
-  const removed = pruneBuilds();
+  const { profileLockHolder } = await import('./profile-lock.js');
+  const removed = pruneBuilds(profileLockHolder(PROFILE_DIR));
   if (removed.length === 0) {
     console.log(`\nNo unused browser builds in ${cacheRoot()}.`);
     return;

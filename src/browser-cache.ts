@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { binaryInfo } from 'cloakbrowser';
+import type { LockHolder } from './profile-lock.js';
 
 export interface CachedBuild {
   name: string;
@@ -24,6 +25,14 @@ export function cacheRoot(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /**
+ * A finished build's folder. Anything else that starts with `chromium-` is not
+ * ours to delete: `chromium-<version>.partial-<uuid>` is a download another
+ * process is still writing, and `chromium-1140` is Playwright's own browser
+ * when CLOAKBROWSER_CACHE_DIR points at a shared folder.
+ */
+const BUILD = /^chromium-\d+(\.\d+)+(-pro)?$/;
+
+/**
  * Cache entries that are Chromium builds other than `currentDir` (the build the
  * installed cloakbrowser launches). With no current build nothing counts as
  * stale, so a prune can never leave the user with no browser at all.
@@ -31,7 +40,7 @@ export function cacheRoot(env: NodeJS.ProcessEnv = process.env): string {
 export function staleBuilds(entries: string[], currentDir: string | null | undefined): string[] {
   if (!currentDir) return [];
   const current = path.basename(currentDir);
-  return entries.filter((e) => e.startsWith('chromium-') && e !== current);
+  return entries.filter((e) => BUILD.test(e) && e !== current);
 }
 
 function sizeOf(p: string): number {
@@ -45,7 +54,7 @@ export function listBuilds(): CachedBuild[] {
   if (!fs.existsSync(root)) return [];
   const info = binaryInfo();
   const currentDir = info.installed ? info.cacheDir : null;
-  const entries = fs.readdirSync(root).filter((e) => e.startsWith('chromium-'));
+  const entries = fs.readdirSync(root).filter((e) => BUILD.test(e));
   const stale = new Set(staleBuilds(entries, currentDir));
   return entries.map((name) => ({
     name,
@@ -55,8 +64,19 @@ export function listBuilds(): CachedBuild[] {
   }));
 }
 
-/** Delete every build except the current one. Returns what was removed. */
-export function pruneBuilds(): CachedBuild[] {
+/**
+ * Delete every build except the current one. Returns what was removed.
+ * `inUse` is whoever holds the browser profile: a running browser may have been
+ * launched from a build that has since stopped being the current one, so
+ * nothing is deleted while one runs.
+ */
+export function pruneBuilds(inUse: LockHolder | null): CachedBuild[] {
+  if (inUse) {
+    throw new Error(
+      `a browser is running on the Shopee profile (pid ${inUse.pid}) and may be using one of these builds. ` +
+        'Quit your MCP client, then run this again. Nothing was deleted.',
+    );
+  }
   const removed = listBuilds().filter((b) => b.stale);
   for (const b of removed)
     fs.rmSync(path.join(cacheRoot(), b.name), { recursive: true, force: true });
