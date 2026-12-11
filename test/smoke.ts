@@ -132,10 +132,12 @@ async function main() {
   client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
     listChanged = true;
   });
+  const startedAt = Date.now();
   await client.connect(transport);
 
   // A logged-in server enables its account tools after a background login check.
   for (let i = 0; i < 60 && !listChanged; i++) await new Promise((r) => setTimeout(r, 500));
+  const readyMs = Date.now() - startedAt;
   const { tools } = await client.listTools();
   const offered = new Set(tools.map((t) => t.name));
   console.log(
@@ -151,6 +153,7 @@ async function main() {
     let text = '';
     let status: 'PASS' | 'FAIL' = 'FAIL';
     let note: string;
+    const callStart = Date.now();
     try {
       const args = typeof check.args === 'function' ? check.args() : check.args;
       const res = (await client.callTool({ name: check.tool, arguments: args })) as {
@@ -175,10 +178,12 @@ async function main() {
     }
 
     if (status === 'FAIL') failures++;
-    console.log(`${status === 'PASS' ? '✅' : '❌'} ${check.tool.padEnd(20)} ${note}`);
+    const ms = `${Date.now() - callStart}ms`.padStart(8);
+    console.log(`${status === 'PASS' ? '✅' : '❌'} ${check.tool.padEnd(20)} ${ms}  ${note}`);
   }
 
   await client.close();
+  console.log(`\n⏱  ready ${readyMs}ms, total ${Date.now() - startedAt}ms`);
   console.log(`\n${failures === 0 ? '✅ All checks passed' : `❌ ${failures} check(s) failed`}\n`);
   process.exit(failures === 0 ? 0 : 1);
 }

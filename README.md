@@ -72,7 +72,7 @@ How they stay safe:
 - They check the current state first — liking a liked product, or claiming a claimed voucher, changes nothing.
 - They refuse rather than guess: a multi-variant listing needs an explicit `modelId`, `add_to_cart` verifies the quantity box shows exactly what you asked for and never falls back to "Buy Now", and `claim_shop_voucher` only clicks when the page's voucher buttons line up with the shop's voucher list.
 
-They drive Shopee's UI, so a site redesign can break them — hence _experimental_. The cart tools build on [@DystopiaOwO](https://github.com/DystopiaOwO)'s fork.
+They drive Shopee's UI, so a site redesign can break them — hence _experimental_.
 
 ## Why a browser?
 
