@@ -5,6 +5,7 @@
  * Run with: npm run test:unit
  */
 import assert from 'node:assert/strict';
+import { test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { flattenSearchItems } from '../src/tools/search.js';
 import { formatPrice, formatCount, formatDateTime } from '../src/utils/format.js';
@@ -47,26 +48,6 @@ import { regionFor, clickButton, exactly } from '../src/browser/session.js';
 import type { Page } from 'playwright-core';
 import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/api/types.js';
 
-let failures = 0;
-const pending: Array<{ name: string; fn: () => void | Promise<void> }> = [];
-
-function test(name: string, fn: () => void | Promise<void>): void {
-  pending.push({ name, fn });
-}
-
-async function runTests(): Promise<void> {
-  for (const { name, fn } of pending) {
-    try {
-      await fn();
-      console.log(`✅ ${name}`);
-    } catch (err) {
-      failures++;
-      console.log(`❌ ${name}`);
-      console.log(`   ${err instanceof Error ? err.message : String(err)}`);
-    }
-  }
-}
-
 function fakeItemBasic(overrides: Partial<ItemBasic> = {}): ItemBasic {
   return {
     itemid: 1,
@@ -80,12 +61,9 @@ function fakeItemBasic(overrides: Partial<ItemBasic> = {}): ItemBasic {
     stock: 10,
     sold: 5,
     historical_sold: 5,
-    liked_count: 0,
     item_rating: { rating_star: 4.5, rating_count: [] },
     shop_location: 'Jakarta',
     is_official_shop: false,
-    shopee_verified: false,
-    image: '',
     ...overrides,
   };
 }
@@ -109,12 +87,9 @@ function fakeCard(overrides: Partial<SearchItem> = {}): SearchItem {
         historical_sold_count_text: '20k+ sold',
       },
       item_rating: { rating_star: 4.97, rating_count: [] },
-      shop_data: { shop_name: 'Ugreen Official Shop' },
-      shopee_verified: false,
     },
     item_card_displayed_asset: {
       name: 'Ugreen Nexode Power Bank 20000mAh 130W',
-      image: 'cn-11134207',
       shop_location: 'Selangor',
     },
     ...overrides,
@@ -744,7 +719,6 @@ test('starBreakdown: lists 5★ first from Shopee’s 1★..5★ array', () => {
 
 function fakeRating(overrides: Partial<Rating> = {}): Rating {
   return {
-    cmtid: 1,
     rating_star: 4,
     comment: 'Bagus\nsekali',
     author_username: 'buyer1',
@@ -1283,9 +1257,3 @@ test('findCartItem: by item, by item+model, and ambiguous multi-variant lines', 
   assert.equal(ambiguous.matches.length, 2);
   assert.equal(findCartItem(blocks, '3').matches.length, 0);
 });
-
-await runTests();
-console.log(
-  `\n${failures === 0 ? '✅ All unit tests passed' : `❌ ${failures} unit test(s) failed`}\n`,
-);
-process.exit(failures === 0 ? 0 : 1);

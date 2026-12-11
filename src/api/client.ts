@@ -7,7 +7,7 @@ import {
 } from '../browser/session.js';
 import type { CaptureOptions, CollectOptions, CollectedResponse } from '../browser/session.js';
 
-type CaptureFn = <T>(pageUrl: string, opts: CaptureOptions) => Promise<T>;
+type CaptureFn = (pageUrl: string, opts: CaptureOptions) => Promise<unknown>;
 type LoginCheckFn = () => Promise<boolean>;
 
 /** Shopee's anti-bot/anti-fraud rejection. */
@@ -83,10 +83,10 @@ export async function shopeeCapture<T>(
   const deadline = Date.now() + TOTAL_BUDGET_MS;
   for (let attempt = 1; ; attempt++) {
     try {
-      const json = await capture<T>(pageUrl, {
+      const json = (await capture(pageUrl, {
         apiMatch,
         timeoutMs: Math.min(timeoutMs, deadline - Date.now()),
-      });
+      })) as T;
       await checkShopeeJson(json, apiMatch, checkLogin);
       return json;
     } catch (e) {
