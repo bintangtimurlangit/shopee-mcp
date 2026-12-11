@@ -34,7 +34,7 @@ import {
   refreshAccountMode,
 } from '../src/account-mode.js';
 import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { buildVariantRows, stockLookupLabels } from '../src/tools/variants.js';
+import { buildVariantRows, parseBudgetMs, stockLookupLabels } from '../src/tools/variants.js';
 import {
   shopeeCapture,
   checkShopeeJson,
@@ -1064,6 +1064,33 @@ test('stockLookupLabels: only a single real axis has options worth clicking', ()
     } as PdpItem),
     [],
   );
+});
+
+const wattages = {
+  item_id: 1,
+  shop_id: 1,
+  title: 't',
+  tier_variations: [
+    { name: 'Model', options: ['【45W】 3 Ports', '【65W】 3 Ports', '【100W】 4 Ports'] },
+  ],
+} as PdpItem;
+
+test('stockLookupLabels: match narrows the lookups, ignoring case', () => {
+  assert.deepEqual(stockLookupLabels(wattages, '65w'), ['【65W】 3 Ports']);
+  assert.equal(stockLookupLabels(wattages, '3 ports').length, 2);
+  assert.equal(stockLookupLabels(wattages, '  ').length, 3);
+});
+
+test('stockLookupLabels: an unmatched filter looks up nothing rather than everything', () => {
+  assert.deepEqual(stockLookupLabels(wattages, '200W'), []);
+});
+
+test('parseBudgetMs: keeps the default unless given a workable budget', () => {
+  assert.equal(parseBudgetMs(undefined), 50000);
+  assert.equal(parseBudgetMs('abc'), 50000);
+  // Under ~10s not even the page load finishes.
+  assert.equal(parseBudgetMs('500'), 50000);
+  assert.equal(parseBudgetMs('240000'), 240000);
 });
 
 test('requireLogin: throws the login prompt error when signed out', async () => {

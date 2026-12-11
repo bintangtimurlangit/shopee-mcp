@@ -16,14 +16,20 @@ import { optionTiers } from './product.js';
 import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type { PdpItem, PdpModel, PdpResponse, SelectVariationResponse } from '../api/types.js';
 
-/** Clicking every option on a long list costs a round trip each; keep it sane. */
-const MAX_STOCK_LOOKUPS = 12;
+/** A ceiling for pathological listings; the time budget normally stops the loop first. */
+const MAX_STOCK_LOOKUPS = 30;
 /**
  * Wall-clock budget for a stock lookup, page load included. Lookups stop once
  * it's spent, so a long option list can't push the tool past the ~60s request
  * timeout most MCP clients default to. Partial results beat a dead request.
  */
-const STOCK_BUDGET_MS = 50000;
+const STOCK_BUDGET_MS = parseBudgetMs(process.env.SHOPEE_VARIANT_BUDGET_MS);
+
+/** A budget under ~10s can't finish the page load, so it is ignored, not half-applied. */
+export function parseBudgetMs(raw: string | undefined, fallback = 50000): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 10000 ? n : fallback;
+}
 const SELECT_API = 'cart_panel/select_variation_pc';
 
 /** One variant, normalised for display. */
@@ -68,10 +74,16 @@ export function buildVariantRows(
  * The option buttons worth clicking for an exact stock count. Only a listing
  * with one real axis has any: there each option selects exactly one model and
  * is labelled with its name. With several axes no single click selects a model.
+ *
+ * `match` narrows the lookups to options containing it. An unmatched filter
+ * yields nothing rather than every option: silently doing the slow thing is
+ * worse than reporting no match.
  */
-export function stockLookupLabels(item: PdpItem | undefined): string[] {
+export function stockLookupLabels(item: PdpItem | undefined, match?: string): string[] {
   const tiers = item ? optionTiers(item) : [];
-  return tiers.length === 1 ? tiers[0].options.filter((o) => o.trim()) : [];
+  if (tiers.length !== 1) return [];
+  const needle = match?.trim().toLowerCase() ?? '';
+  return tiers[0].options.filter((o) => o.trim() && o.toLowerCase().includes(needle));
 }
 
 /**
@@ -80,6 +92,7 @@ export function stockLookupLabels(item: PdpItem | undefined): string[] {
  */
 async function lookUpStock(
   pageUrl: string,
+  match?: string,
 ): Promise<{ data?: PdpResponse; stockByName: Map<string, number> }> {
   const deadline = Date.now() + STOCK_BUDGET_MS;
   const stockByName = new Map<string, number>();
@@ -89,7 +102,7 @@ async function lookUpStock(
     apiMatches: ['pdp/get_pc'],
     interact: async (page, got) => {
       data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', 30000);
-      const labels = stockLookupLabels(data?.data?.item).slice(0, MAX_STOCK_LOOKUPS);
+      const labels = stockLookupLabels(data?.data?.item, match).slice(0, MAX_STOCK_LOOKUPS);
       if (labels.length === 0) return;
       if (!(await waitForButton(page, labels.map(exactly).join('|')))) {
         debug('Variant options never rendered; skipping stock lookups');
@@ -141,6 +154,14 @@ export function registerVariantTools(server: McpServer): void {
         'Set includeStock=true to also fetch exact stock counts (slower — Shopee only reveals them one variant at a time).',
       inputSchema: {
         ...productArgs,
+        match: z
+          .string()
+          .optional()
+          .describe(
+            'With includeStock: only look up variants whose name contains this text, e.g. "65W". ' +
+              'Each lookup costs a round trip, so this is much faster when the question is about ' +
+              'one option. Every variant is still listed.',
+          ),
         includeStock: z
           .boolean()
           .default(false)
@@ -151,13 +172,13 @@ export function registerVariantTools(server: McpServer): void {
       },
       annotations: READ_ONLY,
     },
-    async ({ includeStock, ...product }) => {
+    async ({ includeStock, match, ...product }) => {
       const { shopId: sid, itemId: iid } = requireProductIds(product);
-      return cached(['variants', sid, iid, includeStock], async () => {
+      return cached(['variants', sid, iid, includeStock, match ?? ''], async () => {
         const pageUrl = shopeeUrl(`/product/${sid}/${iid}`);
 
         const { data, stockByName } = includeStock
-          ? await lookUpStock(pageUrl)
+          ? await lookUpStock(pageUrl, match)
           : {
               data: await shopeeCapture<PdpResponse>(pageUrl, 'pdp/get_pc'),
               stockByName: undefined,
@@ -209,14 +230,28 @@ export function registerVariantTools(server: McpServer): void {
           );
         } else {
           const got = rows.filter((r) => r.stock !== undefined).length;
-          if (got < rows.length) {
-            // Stock gathering is capped by a time budget so the call stays inside
-            // the ~60s most MCP clients allow; say so rather than look inconsistent.
+          const wanted = stockLookupLabels(item, match).length;
+          if (wanted === 0) {
             lines.push(
               '',
-              `⚠️ Exact counts for ${got} of ${rows.length} variants — the rest show availability ` +
-                `only (each count costs a round trip, and the lookup stops before the request ` +
-                `times out). Query a narrower listing for full counts.`,
+              `⚠️ No variant name contains "${match}", so nothing was looked up. ` +
+                'Check the names above and retry, or drop `match`.',
+            );
+          } else if (got < wanted) {
+            // The lookup is capped by a time budget so the call stays inside the
+            // ~60s most MCP clients allow; say so rather than look inconsistent.
+            lines.push(
+              '',
+              `⚠️ Exact counts for ${got} of ${wanted} variants${match ? ` matching "${match}"` : ''} — the rest ` +
+                `show availability only. Each count costs a round trip and the lookup stopped after ` +
+                `${Math.round(STOCK_BUDGET_MS / 1000)}s. Narrow it with \`match\`, or raise ` +
+                `\`SHOPEE_VARIANT_BUDGET_MS\` together with your client's request timeout.`,
+            );
+          } else if (match) {
+            lines.push(
+              '',
+              `ℹ️ Exact counts for the ${got} variant${got === 1 ? '' : 's'} matching "${match}"; ` +
+                'the rest show availability only. Drop `match` to cover them all.',
             );
           }
         }
