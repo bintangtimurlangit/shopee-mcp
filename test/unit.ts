@@ -15,7 +15,7 @@ import { ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
 import { formatDuration, formatShop } from '../src/tools/shop.js';
 import { collectFlashItems, flashStockText } from '../src/tools/flashsale.js';
-import { formatCart, modelOptionLabels, findCartItem } from '../src/tools/cart.js';
+import { formatCart, modelOptionLabels, pickModel, findCartItem } from '../src/tools/cart.js';
 import {
   humanizeLabel,
   collectOrders,
@@ -44,7 +44,8 @@ import {
   ShopeeAuthRequiredError,
 } from '../src/api/client.js';
 import { cached } from '../src/utils/cache.js';
-import { regionFor } from '../src/browser/session.js';
+import { regionFor, clickButton, exactly } from '../src/browser/session.js';
+import type { Page } from 'playwright-core';
 import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/api/types.js';
 
 let failures = 0;
@@ -933,6 +934,83 @@ test('modelOptionLabels: null when the indexes don’t line up with the tiers', 
 test('modelOptionLabels: a listing without variants needs no clicks', () => {
   const item = { item_id: 1, shop_id: 1, title: 't' } as PdpItem;
   assert.deepEqual(modelOptionLabels(item, { model_id: 1, name: '', price: 1 }), []);
+});
+
+test('pickModel: the only variant by default, the requested one by id', () => {
+  const one = {
+    item_id: 1,
+    shop_id: 1,
+    title: 't',
+    models: [{ model_id: 7, name: 'A', price: 1 }],
+  };
+  assert.equal(pickModel(one as PdpItem)?.model_id, 7);
+  assert.equal(pickModel({ ...one, models: [] } as PdpItem), undefined);
+  const two = { ...one, models: [...one.models, { model_id: 8, name: 'B', price: 1 }] } as PdpItem;
+  assert.equal(pickModel(two, '8')?.name, 'B');
+});
+
+test('pickModel: refuses an ambiguous, unknown or sold-out variant', () => {
+  const item = {
+    item_id: 1,
+    shop_id: 1,
+    title: 't',
+    models: [
+      { model_id: 7, name: 'A', price: 1 },
+      { model_id: 8, name: 'B', price: 1, has_stock: false },
+    ],
+  } as PdpItem;
+  assert.throws(() => pickModel(item), /has 2 variants/);
+  assert.throws(() => pickModel(item, '9'), /not a variant/);
+  assert.throws(() => pickModel(item, '8'), /out of stock/);
+});
+
+// clickButton's matcher runs in the page; here it runs against a stand-in DOM.
+function fakeButton(text: string, attrs: Record<string, string> = {}, disabled = false) {
+  return {
+    textContent: text,
+    disabled,
+    clicks: 0,
+    getAttribute: (name: string) => attrs[name] ?? null,
+    click() {
+      this.clicks++;
+    },
+  };
+}
+async function clickIn(buttons: ReturnType<typeof fakeButton>[], pattern: string) {
+  const g = globalThis as { document?: unknown };
+  g.document = { querySelectorAll: () => buttons };
+  const page = { evaluate: (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg) };
+  try {
+    return await clickButton(page as unknown as Page, pattern);
+  } finally {
+    delete g.document;
+  }
+}
+
+test('clickButton: matches by text or aria-label, ignoring case', async () => {
+  const byText = fakeButton('  Tambah ke Keranjang ');
+  const byLabel = fakeButton('', { 'aria-label': 'Increase' });
+  assert.equal(await clickIn([byText, byLabel], 'add to cart|tambah ke keranjang'), true);
+  assert.equal(await clickIn([byText, byLabel], '^(increase|tambah)$'), true);
+  assert.deepEqual([byText.clicks, byLabel.clicks], [1, 1]);
+});
+
+test('clickButton: an exact label does not match a longer or regex-like one', async () => {
+  const large = fakeButton('L (Large)');
+  const l = fakeButton('L');
+  assert.equal(await clickIn([large, l], exactly('L')), true);
+  assert.deepEqual([large.clicks, l.clicks], [0, 1]);
+  assert.equal(await clickIn([l], exactly('L (Large)')), false);
+  assert.equal(await clickIn([large], exactly('L (Large)')), true);
+});
+
+test('clickButton: leaves a disabled or missing button alone', async () => {
+  const soldOut = fakeButton('Biru', { 'aria-disabled': 'true' });
+  const disabled = fakeButton('Merah', {}, true);
+  assert.equal(await clickIn([soldOut, disabled], exactly('Biru')), false);
+  assert.equal(await clickIn([soldOut, disabled], exactly('Merah')), false);
+  assert.equal(await clickIn([soldOut, disabled], exactly('Hijau')), false);
+  assert.deepEqual([soldOut.clicks, disabled.clicks], [0, 0]);
 });
 
 // Issue #57: single-SKU listings on shopee.com.my carry a placeholder tier.

@@ -9,14 +9,23 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
-import { shopeeCapture, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, waitForCollected, withPage } from '../browser/session.js';
+import { collectedJson, shopeeCapture, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import {
+  BASE_URL,
+  CURRENCY,
+  clickButton,
+  clickForResponse,
+  exactly,
+  waitForButton,
+  waitForCollected,
+} from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { ToolError } from '../utils/errors.js';
 import { formatPrice } from '../utils/format.js';
 import { optionTiers } from './product.js';
 import { numericId, productArgs, requireProductIds, tool } from './shared.js';
+import type { ProductIds } from './shared.js';
 import type { PdpItem, PdpModel, PdpResponse } from '../api/types.js';
 
 // ─── get_cart ────────────────────────────────────────────────────────────────
@@ -91,21 +100,13 @@ export function modelOptionLabels(item: PdpItem, model: PdpModel): string[] | nu
   return labels.every((l): l is string => typeof l === 'string' && l.trim() !== '') ? labels : null;
 }
 
-/**
- * Click a variant option by its exact label. A plain DOM click, not Playwright's:
- * CloakBrowser's humanised pointer scrolls first, which throws on Shopee's
- * virtualised option list (same reason as captureWithSelections).
- */
-async function clickOption(page: Page, label: string): Promise<boolean> {
-  return page.evaluate((l: string) => {
-    const b = Array.from(document.querySelectorAll('button')).find(
-      (x) => (x.getAttribute('aria-label') || x.textContent || '').trim() === l,
-    );
-    if (!b || b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
-    b.click();
-    return true;
-  }, label);
-}
+const ADD_TO_CART = 'add to cart|masukkan keranjang|tambah ke keranjang|加入購物車|加入购物车';
+const SELECT_API = 'cart_panel/select_variation_pc';
+// Quantity steppers and the cart row's remove link, in the storefront languages
+// the account tools support (English, Indonesian, Chinese).
+const INCREASE = '^(increase|tambah|增加)$';
+const DECREASE = '^(decrease|kurangi|減少|减少)$';
+const DELETE = '^(delete|hapus|刪除|删除)$';
 
 /**
  * Set the buy box quantity by clicking its "+" — the box itself is a React-owned
@@ -115,49 +116,120 @@ async function clickOption(page: Page, label: string): Promise<boolean> {
  */
 async function setQuantity(page: Page, quantity: number): Promise<void> {
   const read = (): Promise<string | null> =>
-    page.evaluate(() => {
-      const b = Array.from(document.querySelectorAll('button')).find((x) =>
-        /^(increase|tambah|增加)$/i.test((x.getAttribute('aria-label') || '').trim()),
+    page.evaluate((pattern: string) => {
+      const re = new RegExp(pattern, 'i');
+      const plus = Array.from(document.querySelectorAll('button')).find((b) =>
+        re.test((b.getAttribute('aria-label') ?? '').trim()),
       );
-      return b?.parentElement?.querySelector('input')?.value ?? null;
-    });
+      return plus?.parentElement?.querySelector('input')?.value ?? null;
+    }, INCREASE);
   let shown = await read();
   for (let attempt = 0; attempt < quantity + 5 && shown !== String(quantity); attempt++) {
     if (shown !== null && Number(shown) > quantity) break;
-    const ok = await page.evaluate(() => {
-      const b = Array.from(document.querySelectorAll('button')).find((x) =>
-        /^(increase|tambah|增加)$/i.test((x.getAttribute('aria-label') || '').trim()),
-      );
-      if (!b || b.disabled) return false;
-      b.click();
-      return true;
-    });
-    if (!ok) break;
+    if (!(await clickButton(page, INCREASE))) break;
     await page.waitForTimeout(350);
     shown = await read();
   }
   if (shown !== String(quantity)) {
-    throw new Error(
+    throw new ToolError(
       `Could not set the quantity to ${quantity} (the page shows ${shown ?? 'nothing'}; stock or a purchase limit may cap it). Nothing was added.`,
     );
   }
 }
 
-/**
- * Click "Add to Cart" — and only that. Matched by its label in the supported
- * storefront languages; deliberately no fallback to the solid "Buy Now" button,
- * which would head into checkout.
- */
-async function clickAddToCart(page: Page): Promise<boolean> {
-  return page.evaluate(() => {
-    const re = /add to cart|masukkan keranjang|tambah ke keranjang|加入購物車|加入购物车/i;
-    const b = Array.from(document.querySelectorAll('button')).find((x) =>
-      re.test((x.getAttribute('aria-label') || x.textContent || '').trim()),
+/** The variant to add: the one asked for, or the only one a single-SKU listing has. */
+export function pickModel(item: PdpItem, modelId?: string): PdpModel | undefined {
+  const models = item.models ?? [];
+  if (!modelId && models.length > 1) {
+    throw new ToolError(
+      `This listing has ${models.length} variants — call get_product_variants and pass the exact \`modelId\`. Nothing was added.`,
     );
-    if (!b || b.disabled) return false;
-    b.click();
-    return true;
+  }
+  const model = modelId ? models.find((m) => String(m.model_id) === modelId) : models[0];
+  if (modelId && !model) {
+    throw new ToolError(
+      `model_id ${modelId} is not a variant of this listing. Call get_product_variants for valid IDs. Nothing was added.`,
+    );
+  }
+  if (model?.has_stock === false) {
+    throw new ToolError(`"${model.name}" is out of stock. Nothing was added.`);
+  }
+  return model;
+}
+
+/**
+ * Add one product to the cart through the product page's own buy box: one page
+ * load, then select the variant, set the quantity and click "Add to Cart" — and
+ * only that; the solid "Buy Now" button, which heads into checkout, is never a
+ * fallback.
+ */
+async function addToCart(ids: ProductIds, modelId: string | undefined, quantity: number) {
+  const productUrl = shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`);
+  let summary = '';
+
+  await shopeeCaptureAll(productUrl, {
+    apiMatches: ['pdp/get_pc'],
+    interact: async (page, got) => {
+      const data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', 30000);
+      const item = data?.data?.item;
+      if (!item) throw new ToolError('Could not read product data. Nothing was added.');
+
+      const model = pickModel(item, modelId);
+      const labels = model ? modelOptionLabels(item, model) : [];
+      if (labels === null) {
+        throw new ToolError('Could not map this variant to the page’s options. Nothing was added.');
+      }
+
+      await waitForButton(page, ADD_TO_CART);
+      // The buy box renders before React attaches its handlers; let it settle.
+      await page.waitForTimeout(1500);
+      for (const label of labels) {
+        const selected = await clickForResponse(page, exactly(label), SELECT_API, 6000);
+        if (selected === undefined) {
+          throw new ToolError(
+            `Could not select the "${label}" option on the page. Nothing was added.`,
+          );
+        }
+        if (!selected) {
+          throw new ToolError(`Shopee did not register the "${label}" option. Nothing was added.`);
+        }
+      }
+      // Let the variant's own request land and re-render the buy box first.
+      await page.waitForTimeout(1200);
+      await setQuantity(page, quantity);
+
+      // One attempt only: a second click could add the item twice.
+      const added = await clickForResponse(page, ADD_TO_CART, '/api/v4/cart/add_to_cart', 15000, 1);
+      if (added === undefined) {
+        throw new ToolError('Could not find an enabled "Add to Cart" button. Nothing was added.');
+      }
+      if (!added) throw new ToolError('Shopee did not confirm the cart update.');
+      const result = (await added.json()) as { error?: number; error_msg?: string };
+      if (result.error) {
+        throw new ToolError(
+          `Shopee rejected the cart update: ${result.error_msg || `error ${result.error}`}`,
+        );
+      }
+
+      // Belt and braces: confirm the page sent the variant we meant.
+      const sentModel = /"modelid":(\d+)/.exec(added.request().postData() ?? '')?.[1];
+      const variantNote =
+        model && sentModel && sentModel !== String(model.model_id)
+          ? `\n⚠️ Shopee recorded model_id ${sentModel}, not ${model.model_id} — check your cart.`
+          : '';
+      const price = model?.price ?? data.data?.product_price.price.single_value;
+      summary =
+        [
+          '✅ Added to your Shopee cart.',
+          `📦 ${item.title}${model?.name ? ` (${model.name})` : ''}`,
+          `🔢 Quantity: ${quantity}${price !== undefined ? ` × ${formatPrice(price, item.currency || CURRENCY)}` : ''}`,
+          `🔗 ${productUrl}`,
+          '',
+          'No checkout or payment was performed.',
+        ].join('\n') + variantNote;
+    },
   });
+  return summary;
 }
 
 // ─── cart page edits ─────────────────────────────────────────────────────────
@@ -178,29 +250,30 @@ export function findCartItem(
 }
 
 /**
- * Click a control ("Increase", "Decrease", "Delete") inside one cart row. The
+ * Click a control (a pattern such as INCREASE or DELETE) inside one cart row. The
  * row is found from the product link (…-i.<shopid>.<itemid>) and, when an item
  * sits in the cart in several variants, the row's "Variations:<name>" label.
  */
 async function clickInCartRow(page: Page, line: CartItem, control: string): Promise<boolean> {
   return page.evaluate(
     ({ shopid, itemid, variant, control }) => {
+      const re = new RegExp(control, 'i');
       const links = Array.from(document.querySelectorAll('a')).filter((a) =>
         (a.getAttribute('href') || '').includes(`i.${shopid}.${itemid}`),
       );
       for (const link of links) {
         let row: HTMLElement | null = link;
         for (let i = 0; i < 12 && row; i++) {
-          const hasControls = Array.from(row.querySelectorAll('button')).some(
-            (b) => (b.getAttribute('aria-label') || b.textContent || '').trim() === control,
+          const hasControls = Array.from(row.querySelectorAll('button')).some((b) =>
+            re.test((b.getAttribute('aria-label') || b.textContent || '').trim()),
           );
           if (hasControls && row.querySelector('input')) break;
           row = row.parentElement;
         }
         if (!row) continue;
         if (variant && !(row.textContent || '').includes(variant)) continue;
-        const btn = Array.from(row.querySelectorAll('button')).find(
-          (b) => (b.getAttribute('aria-label') || b.textContent || '').trim() === control,
+        const btn = Array.from(row.querySelectorAll('button')).find((b) =>
+          re.test((b.getAttribute('aria-label') || b.textContent || '').trim()),
         );
         if (!btn || btn.disabled) return false;
         btn.click();
@@ -271,125 +344,8 @@ export function registerCartTools(server: McpServer): void {
           openWorldHint: true,
         },
       },
-      async ({ modelId, quantity, ...product }) => {
-        const ids = requireProductIds(product);
-
-        const productUrl = shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`);
-        const data = await shopeeCapture<PdpResponse>(productUrl, 'pdp/get_pc');
-        const item = data.data?.item;
-        if (!item) throw new ToolError('Could not read product data. Nothing was added.');
-
-        const models = item.models ?? [];
-        let model: PdpModel | undefined;
-        if (modelId) {
-          model = models.find((m) => String(m.model_id) === modelId);
-          if (!model) {
-            throw new ToolError(
-              `model_id ${modelId} is not a variant of this listing. Call get_product_variants for valid IDs. Nothing was added.`,
-            );
-          }
-        } else if (models.length > 1) {
-          throw new ToolError(
-            `This listing has ${models.length} variants — call get_product_variants and pass the exact \`modelId\`. Nothing was added.`,
-          );
-        } else {
-          model = models[0];
-        }
-        if (model?.has_stock === false) {
-          throw new ToolError(`"${model.name}" is out of stock. Nothing was added.`);
-        }
-
-        const labels = model ? modelOptionLabels(item, model) : [];
-        if (labels === null) {
-          throw new ToolError(
-            'Could not map this variant to the page’s options. Nothing was added.',
-          );
-        }
-
-        const result = await withPage(async (page) => {
-          await page.goto(productUrl, { waitUntil: 'domcontentloaded', timeout: 45000 });
-          // Wait for the buy box to render before touching it.
-          await page
-            .waitForFunction(
-              () =>
-                Array.from(document.querySelectorAll('button')).some((b) =>
-                  /add to cart|masukkan keranjang|tambah ke keranjang|加入購物車|加入购物车/i.test(
-                    b.getAttribute('aria-label') || b.textContent || '',
-                  ),
-                ),
-              undefined,
-              { timeout: 30000 },
-            )
-            .catch(() => undefined);
-
-          // Clicks before the page hydrates are silently dropped, so each option
-          // must be confirmed by the select_variation_pc request it fires; one
-          // retry covers a click that landed too early.
-          await page.waitForTimeout(1500);
-          for (const label of labels) {
-            let selected = false;
-            for (let attempt = 0; attempt < 2 && !selected; attempt++) {
-              const fired = page
-                .waitForResponse((r) => r.url().includes('cart_panel/select_variation_pc'), {
-                  timeout: 6000,
-                })
-                .then(() => true)
-                .catch(() => false);
-              if (!(await clickOption(page, label))) {
-                fired.catch(() => undefined);
-                throw new Error(
-                  `Could not select the "${label}" option on the page. Nothing was added.`,
-                );
-              }
-              selected = await fired;
-              if (!selected) await page.waitForTimeout(1500);
-            }
-            if (!selected) {
-              throw new Error(`Shopee did not register the "${label}" option. Nothing was added.`);
-            }
-          }
-          // Let the variant's own request land and re-render the buy box first.
-          await page.waitForTimeout(1200);
-          await setQuantity(page, quantity);
-
-          const response = page.waitForResponse(
-            (r) => r.url().includes('/api/v4/cart/add_to_cart') && r.request().method() === 'POST',
-            { timeout: 15000 },
-          );
-          if (!(await clickAddToCart(page))) {
-            response.catch(() => undefined);
-            throw new Error('Could not find an enabled "Add to Cart" button. Nothing was added.');
-          }
-          const r = await response;
-          return {
-            ...((await r.json()) as { error?: number; error_msg?: string }),
-            sent: r.request().postData() ?? '',
-          };
-        });
-
-        if (result.error) {
-          throw new ToolError(
-            `Shopee rejected the cart update: ${result.error_msg || `error ${result.error}`}`,
-          );
-        }
-        // Belt and braces: confirm the page sent the variant we meant.
-        const sentModel = /"modelid":(\d+)/.exec(result.sent)?.[1];
-        const variantNote =
-          model && sentModel && sentModel !== String(model.model_id)
-            ? `\n⚠️ Shopee recorded model_id ${sentModel}, not ${model.model_id} — check your cart.`
-            : '';
-        const price = model?.price ?? data.data?.product_price.price.single_value;
-        return (
-          [
-            '✅ Added to your Shopee cart.',
-            `📦 ${item.title}${model?.name ? ` (${model.name})` : ''}`,
-            `🔢 Quantity: ${quantity}${price !== undefined ? ` × ${formatPrice(price, item.currency || CURRENCY)}` : ''}`,
-            `🔗 ${BASE_URL}/product/${ids.shopId}/${ids.itemId}`,
-            '',
-            'No checkout or payment was performed.',
-          ].join('\n') + variantNote
-        );
-      },
+      ({ modelId, quantity, ...product }) =>
+        addToCart(requireProductIds(product), modelId, quantity),
     ),
   );
 
@@ -431,14 +387,8 @@ export function registerCartTools(server: McpServer): void {
         await shopeeCaptureAll(shopeeUrl('/cart'), {
           apiMatches: ['cart/get', 'cart/update'],
           interact: async (page, got) => {
-            const loaded = await waitForCollected(
-              got,
-              (c) => c.some((x) => x.url.includes('cart/get')),
-              30000,
-            );
-            const cart = got.find((x) => x.url.includes('cart/get'))?.json as
-              CartResponse | undefined;
-            if (!loaded || !cart) {
+            const cart = await collectedJson<CartResponse>(got, 'cart/get', 30000);
+            if (!cart) {
               throw new ToolError('The cart did not load. Nothing was changed.');
             }
             const { matches, item } = findCartItem(cart.data?.cart_blocks ?? [], itemId, modelId);
@@ -458,7 +408,7 @@ export function registerCartTools(server: McpServer): void {
 
             const diff = quantity - item.quantity;
             if (quantity === 0) {
-              if (!(await clickInCartRow(page, item, 'Delete'))) {
+              if (!(await clickInCartRow(page, item, DELETE))) {
                 throw new ToolError(
                   'Could not find this line’s Delete button. Nothing was changed.',
                 );
@@ -478,7 +428,7 @@ export function registerCartTools(server: McpServer): void {
             }
             for (let n = 0; n < Math.abs(diff); n++) {
               const before = cartEdits(got, item.itemid).length;
-              if (!(await clickInCartRow(page, item, diff > 0 ? 'Increase' : 'Decrease'))) break;
+              if (!(await clickInCartRow(page, item, diff > 0 ? INCREASE : DECREASE))) break;
               if (
                 !(await waitForCollected(
                   got,

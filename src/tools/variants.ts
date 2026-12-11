@@ -1,7 +1,14 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { shopeeCapture, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, captureWithSelections } from '../browser/session.js';
+import { collectedJson, shopeeCapture, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import {
+  BASE_URL,
+  CURRENCY,
+  clickForResponse,
+  debug,
+  exactly,
+  waitForButton,
+} from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
 import { formatCount, formatPrice } from '../utils/format.js';
@@ -11,6 +18,13 @@ import type { PdpItem, PdpModel, PdpResponse, SelectVariationResponse } from '..
 
 /** Clicking every option on a long list costs a round trip each; keep it sane. */
 const MAX_STOCK_LOOKUPS = 12;
+/**
+ * Wall-clock budget for a stock lookup, page load included. Lookups stop once
+ * it's spent, so a long option list can't push the tool past the ~60s request
+ * timeout most MCP clients default to. Partial results beat a dead request.
+ */
+const STOCK_BUDGET_MS = 50000;
+const SELECT_API = 'cart_panel/select_variation_pc';
 
 /** One variant, normalised for display. */
 export interface VariantRow {
@@ -60,6 +74,55 @@ export function stockLookupLabels(item: PdpItem | undefined): string[] {
   return tiers.length === 1 ? tiers[0].options.filter((o) => o.trim()) : [];
 }
 
+/**
+ * Load the product page and click each option for its exact stock count, which
+ * Shopee reveals only in the response to selecting a variant.
+ */
+async function lookUpStock(
+  pageUrl: string,
+): Promise<{ data?: PdpResponse; stockByName: Map<string, number> }> {
+  const deadline = Date.now() + STOCK_BUDGET_MS;
+  const stockByName = new Map<string, number>();
+  let data: PdpResponse | undefined;
+
+  await shopeeCaptureAll(pageUrl, {
+    apiMatches: ['pdp/get_pc'],
+    interact: async (page, got) => {
+      data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', 30000);
+      const labels = stockLookupLabels(data?.data?.item).slice(0, MAX_STOCK_LOOKUPS);
+      if (labels.length === 0) return;
+      if (!(await waitForButton(page, labels.map(exactly).join('|')))) {
+        debug('Variant options never rendered; skipping stock lookups');
+        return;
+      }
+      // The buttons render before React attaches their handlers; let it settle.
+      await page.waitForTimeout(3000);
+
+      for (const label of labels) {
+        // Each lookup is a full round trip, so check the budget before starting
+        // another rather than discovering mid-flight that we've overrun.
+        const remaining = deadline - Date.now();
+        if (remaining < 6000) {
+          debug(`Stock budget spent; ${stockByName.size}/${labels.length} gathered`);
+          break;
+        }
+        const timeoutMs = Math.min(8000, remaining);
+        const response = await clickForResponse(
+          page,
+          exactly(label),
+          SELECT_API,
+          timeoutMs,
+          remaining >= 2 * timeoutMs ? 2 : 1,
+        );
+        const selected = (await response?.json().catch(() => null)) as
+          SelectVariationResponse | null | undefined;
+        if (typeof selected?.data?.stock === 'number') stockByName.set(label, selected.data.stock);
+      }
+    },
+  });
+  return { data, stockByName };
+}
+
 function stockLabel(r: VariantRow): string {
   if (r.stock !== undefined) return `📦 ${formatCount(r.stock)} in stock`;
   if (r.inStock === true) return '✅ In stock';
@@ -93,31 +156,14 @@ export function registerVariantTools(server: McpServer): void {
       return cached(['variants', sid, iid, includeStock], async () => {
         const pageUrl = shopeeUrl(`/product/${sid}/${iid}`);
 
-        let data: PdpResponse;
-        let stockByName: Map<string, number> | undefined;
+        const { data, stockByName } = includeStock
+          ? await lookUpStock(pageUrl)
+          : {
+              data: await shopeeCapture<PdpResponse>(pageUrl, 'pdp/get_pc'),
+              stockByName: undefined,
+            };
 
-        if (includeStock) {
-          // One navigation: read the listing, then click each option for its count.
-          const { primary, selections } = await captureWithSelections<
-            PdpResponse,
-            SelectVariationResponse
-          >(pageUrl, {
-            apiMatch: 'pdp/get_pc',
-            selectionApiMatch: 'cart_panel/select_variation_pc',
-            maxSelections: MAX_STOCK_LOOKUPS,
-            labelsFrom: (p) => stockLookupLabels(p.data?.item),
-          });
-          data = primary;
-          stockByName = new Map();
-          for (const [name, sel] of selections) {
-            const n = sel.data?.stock;
-            if (typeof n === 'number') stockByName.set(name, n);
-          }
-        } else {
-          data = await shopeeCapture<PdpResponse>(pageUrl, 'pdp/get_pc');
-        }
-
-        const item = data.data?.item;
+        const item = data?.data?.item;
         if (!item) {
           throw new ToolError('Could not read product data. Check the shopId/itemId or URL.');
         }

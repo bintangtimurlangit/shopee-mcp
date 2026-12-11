@@ -62,7 +62,7 @@ const USER_AGENT =
 // caller shares one definition of "is debugging on" rather than re-reading env.
 export const DEBUG = process.env.DEBUG === 'true';
 
-function debug(msg: string): void {
+export function debug(msg: string): void {
   if (DEBUG) process.stderr.write(`[shopee-mcp] ${msg}\n`);
 }
 
@@ -128,7 +128,9 @@ async function getPage(): Promise<Page> {
 // ─── Serialized navigation + interception ──────────────────────────────────────
 //
 // A single page is shared across tool calls; serialize access so overlapping
-// calls don't clobber each other's navigation.
+// calls don't clobber each other's navigation. Two primitives cover every tool:
+// captureJson for the one response a page load fires, and captureAll for pages
+// that have to be scrolled or clicked.
 
 let lock: Promise<unknown> = Promise.resolve();
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
@@ -186,120 +188,6 @@ export async function captureJson<T>(pageUrl: string, opts: CaptureOptions): Pro
   });
 }
 
-export interface SelectionOptions<P> {
-  /** Substring identifying the page's main /api/v4 response. */
-  apiMatch: string;
-  /** Substring identifying the response each selection fires. */
-  selectionApiMatch: string;
-  /** Labels to click, derived from the main response. */
-  labelsFrom: (primary: P) => string[];
-  /** Cap on how many selections to click; the rest are left ungathered. */
-  maxSelections?: number;
-  /**
-   * Wall-clock budget for the whole call. Selections stop once it's spent, so a
-   * slow network or a long option list can't push the tool past the ~60s request
-   * timeout most MCP clients default to. Partial results beat a dead request.
-   */
-  deadlineMs?: number;
-  timeoutMs?: number;
-}
-
-/**
- * Like captureJson, but afterwards clicks a set of on-page options and captures
- * the response each one fires — for data Shopee reveals only on interaction
- * (per-variant stock lives in cart_panel/select_variation_pc, never in get_pc).
- *
- * One navigation serves both halves. Clicks go through a plain DOM `click()`
- * rather than Playwright's: CloakBrowser's humanised pointer path first scrolls
- * the element into view, which throws on Shopee's virtualised variant list.
- */
-export async function captureWithSelections<P, S>(
-  pageUrl: string,
-  opts: SelectionOptions<P>,
-): Promise<{ primary: P; selections: Map<string, S> }> {
-  const timeoutMs = opts.timeoutMs ?? 60000;
-  const deadline = Date.now() + (opts.deadlineMs ?? 50000);
-  return withLock(async () => {
-    const page = await getPage();
-
-    const matched = page.waitForResponse(
-      (r: Response) => r.url().includes('/api/v4/') && r.url().includes(opts.apiMatch),
-      { timeout: timeoutMs },
-    );
-    matched.catch(() => {});
-    await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-    const primary = (await (await matched).json()) as P;
-
-    const selections = new Map<string, S>();
-    const labels = opts.labelsFrom(primary).slice(0, opts.maxSelections ?? 12);
-    if (labels.length === 0) return { primary, selections };
-
-    // The payload lands before React paints the options; wait for one to exist.
-    await page
-      .waitForFunction(
-        (ls: string[]) =>
-          ls.some((l) =>
-            Array.from(document.querySelectorAll('button')).some(
-              (b) => (b.textContent || '').trim() === l,
-            ),
-          ),
-        labels,
-        { timeout: 30000 },
-      )
-      .catch(() => debug('Variant options never rendered; skipping selections'));
-
-    for (const label of labels) {
-      // Each selection is a full round trip, so check the budget before starting
-      // another rather than discovering mid-flight that we've overrun.
-      const remaining = deadline - Date.now();
-      if (remaining < 6000) {
-        debug(`Selection budget spent; ${selections.size}/${labels.length} gathered`);
-        break;
-      }
-
-      const fired = page
-        .waitForResponse((r: Response) => r.url().includes(opts.selectionApiMatch), {
-          timeout: Math.min(12000, remaining),
-        })
-        .catch(() => null);
-
-      const clicked = await page.evaluate((l: string) => {
-        const b = Array.from(document.querySelectorAll('button')).find(
-          (x) => (x.textContent || '').trim() === l,
-        );
-        if (!b) return false;
-        b.click();
-        return true;
-      }, label);
-
-      if (!clicked) {
-        debug(`No option button for "${label}"`);
-        continue;
-      }
-      const resp = await fired;
-      if (!resp) {
-        debug(`No ${opts.selectionApiMatch} response for "${label}"`);
-        continue;
-      }
-      try {
-        selections.set(label, (await resp.json()) as S);
-      } catch {
-        debug(`Unparsable ${opts.selectionApiMatch} response for "${label}"`);
-      }
-    }
-
-    return { primary, selections };
-  });
-}
-
-/**
- * Run a browser operation against the shared logged-in page, holding the same
- * lock as captureJson so it can't interleave with another tool's navigation.
- */
-export async function withPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
-  return withLock(async () => fn(await getPage()));
-}
-
 /** One JSON response gathered by captureAll. */
 export interface CollectedResponse {
   url: string;
@@ -323,7 +211,9 @@ export interface CollectOptions {
 /**
  * Navigate to `pageUrl` and collect every matching API response fired while the
  * page loads and `interact` runs — for data Shopee only fetches on scroll or
- * click (reviews, flash-sale batches), which a single captureJson can't reach.
+ * click (reviews, flash-sale batches, per-variant stock), which a single
+ * captureJson can't reach. `interact` runs under the page lock, so it is also
+ * where a tool clicks Shopee's own buttons.
  *
  * Matches any `/api/vN/` path, not just v4: reviews still live on /api/v2.
  */
@@ -382,16 +272,72 @@ export async function waitForCollected(
   return done(collected);
 }
 
-/** Warm the session once (loads Shopee so the anti-fraud SDK initialises). */
-export async function warm(): Promise<void> {
-  await withLock(async () => {
-    const page = await getPage();
-    if (!page.url().includes(DOMAIN)) {
-      debug('Warming session on Shopee homepage…');
-      await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await page.waitForTimeout(3000);
-    }
-  });
+// ─── Buttons ──────────────────────────────────────────────────────────────────
+//
+// Clicks are a plain DOM `click()`, not Playwright's: CloakBrowser's humanised
+// pointer first scrolls the element into view, which throws on Shopee's
+// virtualised option lists.
+
+/** `label` as a pattern for clickButton that matches it exactly. */
+export const exactly = (label: string): string =>
+  `^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+
+/**
+ * Runs in the page. Finds the first <button> whose aria-label or text matches
+ * and, when asked, clicks it unless it is disabled. Top-level on purpose: tsx
+ * wraps nested named functions in a `__name` helper the page doesn't have.
+ */
+function matchButton({ pattern, click }: { pattern: string; click: boolean }): boolean {
+  const re = new RegExp(pattern, 'i');
+  const button = Array.from(document.querySelectorAll('button')).find(
+    (b) =>
+      re.test((b.getAttribute('aria-label') ?? '').trim()) || re.test((b.textContent ?? '').trim()),
+  );
+  if (!button) return false;
+  if (!click) return true;
+  if (button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+  button.click();
+  return true;
+}
+
+/** Click the button matching `pattern` (a case-insensitive regex source). */
+export function clickButton(page: Page, pattern: string): Promise<boolean> {
+  return page.evaluate(matchButton, { pattern, click: true });
+}
+
+/** Whether a matching button rendered in time; payloads land before React paints. */
+export function waitForButton(page: Page, pattern: string, timeoutMs = 30000): Promise<boolean> {
+  return page.waitForFunction(matchButton, { pattern, click: false }, { timeout: timeoutMs }).then(
+    () => true,
+    () => false,
+  );
+}
+
+/**
+ * Click a button and wait for the `apiMatch` request it fires. A rendered button
+ * can predate React's click handler, and such a click is silently dropped, so a
+ * second attempt is made when nothing fires.
+ *
+ * Resolves to the response, `null` if none fired, or `undefined` if there was no
+ * enabled button to click.
+ */
+export async function clickForResponse(
+  page: Page,
+  pattern: string,
+  apiMatch: string,
+  timeoutMs: number,
+  attempts = 2,
+): Promise<Response | null | undefined> {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const fired = page
+      .waitForResponse((r: Response) => r.url().includes(apiMatch), { timeout: timeoutMs })
+      .catch(() => null);
+    if (!(await clickButton(page, pattern))) return undefined;
+    const response = await fired;
+    if (response) return response;
+    debug(`No ${apiMatch} response to clicking ${pattern} (attempt ${attempt})`);
+  }
+  return null;
 }
 
 /** Best-effort check that the saved profile is logged in. */
