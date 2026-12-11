@@ -96,14 +96,14 @@ export function registerActionTools(server: McpServer): void {
           interact: async (page, c) => {
             const pdp = await collectedJson<
               PdpResponse & { data?: { product_review?: { liked?: boolean } } }
-            >(c, 'pdp/get_pc', 30000);
+            >(c, 'pdp/get_pc', { timeoutMs: 30000 });
             already = pdp?.data?.product_review?.liked;
-            if (already === undefined) return;
-            if (already === like) return;
+            if (already === undefined || already === like) return c;
             // The heart button reads "Favorite (6,3k)" / "Favorit (…)" / "喜歡 (…)".
             await page.waitForTimeout(1500);
             clicked = await clickButton(page, '^(favorite|favorit|disukai|suka|喜歡|喜欢)\\s*\\(');
             if (clicked) await waitForCollected(c, (x) => !!find(x, action), 12000);
+            return c;
           },
         });
 
@@ -150,12 +150,12 @@ export function registerActionTools(server: McpServer): void {
               await collectedJson<ShopBaseResponse & { data?: { followed?: boolean } }>(
                 c,
                 'get_shop_base_v2',
-                30000,
+                { timeoutMs: 30000 },
               )
             )?.data;
             already = base?.followed;
             if (base?.name) name = base.name;
-            if (already === follow) return;
+            if (already === follow) return c;
             await page.waitForTimeout(1500);
             // Follow ⇄ Following ("Ikuti" ⇄ "Mengikuti", "關注" ⇄ "已關注").
             clicked = await clickButton(
@@ -163,6 +163,7 @@ export function registerActionTools(server: McpServer): void {
               follow ? '^(follow|ikuti|關注|关注)$' : '^(following|mengikuti|已關注|已关注)$',
             );
             if (clicked) await waitForCollected(c, (x) => !!find(x, action), 12000);
+            return c;
           },
         });
 
@@ -192,14 +193,14 @@ export function registerActionTools(server: McpServer): void {
         annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
       },
       async ({ shopId }) => {
-        let tab: ShopTabResponse | undefined;
-        await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
+        const tab = await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
           apiMatches: ['shop/get_shop_tab'],
-          interact: async (_page, c) => {
-            tab = await collectedJson<ShopTabResponse>(c, 'get_shop_tab', 30000);
-          },
+          interact: (_page, c) =>
+            collectedJson<ShopTabResponse>(c, 'get_shop_tab', {
+              timeoutMs: 30000,
+              orThrow: new ToolError('Could not read the shop page.'),
+            }),
         });
-        if (!tab) throw new ToolError('Could not read the shop page.');
         return formatShopVouchers(shopId, shopVouchersFrom(tab));
       },
     ),
@@ -220,14 +221,14 @@ export function registerActionTools(server: McpServer): void {
         },
         annotations: WRITE,
       },
-      async ({ shopId, voucherCode }) => {
-        let outcome: string | undefined;
-        let target: ShopVoucher | undefined;
-        const got = await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
+      ({ shopId, voucherCode }) =>
+        shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
           apiMatches: ['shop/get_shop_tab', 'voucher_wallet/save_voucher'],
           interact: async (page, c) => {
-            const tab = await collectedJson<ShopTabResponse>(c, 'get_shop_tab', 30000);
-            if (!tab) throw new ToolError('Could not read the shop page. Nothing was claimed.');
+            const tab = await collectedJson<ShopTabResponse>(c, 'get_shop_tab', {
+              timeoutMs: 30000,
+              orThrow: new ToolError('Could not read the shop page. Nothing was claimed.'),
+            });
             const vouchers = shopVouchersFrom(tab);
             const index = vouchers.findIndex((v) => v.voucher_code === voucherCode);
             if (index < 0) {
@@ -235,10 +236,9 @@ export function registerActionTools(server: McpServer): void {
                 `Shop ${shopId} has no voucher \`${voucherCode}\` right now (see get_shop_vouchers). Nothing was claimed.`,
               );
             }
-            target = vouchers[index];
+            const target = vouchers[index];
             if (target.is_claimed_before) {
-              outcome = `ℹ️ You already claimed \`${voucherCode}\`. Nothing was changed.`;
-              return;
+              return `ℹ️ You already claimed \`${voucherCode}\`. Nothing was changed.`;
             }
             await page.waitForTimeout(1500);
             // The strip renders one button per voucher, in payload order. Only click
@@ -258,8 +258,7 @@ export function registerActionTools(server: McpServer): void {
               { all: VOUCHER_BUTTON, claim: VOUCHER_CLAIM, index, total: vouchers.length },
             );
             if (clicked === 'not-claimable') {
-              outcome = `ℹ️ \`${voucherCode}\` is not claimable (already claimed or fully used). Nothing was changed.`;
-              return;
+              return `ℹ️ \`${voucherCode}\` is not claimable (already claimed or fully used). Nothing was changed.`;
             }
             if (clicked !== 'ok') {
               throw new ToolError(
@@ -267,20 +266,18 @@ export function registerActionTools(server: McpServer): void {
               );
             }
             await waitForCollected(c, (x) => !!find(x, 'save_voucher'), 12000);
+            const saved = find(c, 'save_voucher');
+            if (!succeeded(saved)) {
+              throw new ToolError(`Shopee did not confirm claiming \`${voucherCode}\`.`);
+            }
+            const code = (saved?.json as { data?: { voucher?: { voucher_code?: string } } })?.data
+              ?.voucher?.voucher_code;
+            if (code && code !== voucherCode) {
+              return `⚠️ Shopee saved \`${code}\`, not \`${voucherCode}\`. Check your voucher wallet.`;
+            }
+            return `🎟 Claimed \`${voucherCode}\` (${voucherBenefit(target)}) into your voucher wallet.`;
           },
-        });
-
-        if (outcome) return outcome;
-        const saved = find(got, 'save_voucher');
-        const code = (saved?.json as { data?: { voucher?: { voucher_code?: string } } } | undefined)
-          ?.data?.voucher?.voucher_code;
-        if (!succeeded(saved))
-          throw new ToolError(`Shopee did not confirm claiming \`${voucherCode}\`.`);
-        if (code && code !== voucherCode) {
-          return `⚠️ Shopee saved \`${code}\`, not \`${voucherCode}\`. Check your voucher wallet.`;
-        }
-        return `🎟 Claimed \`${voucherCode}\` (${target ? voucherBenefit(target) : 'saved'}) into your voucher wallet.`;
-      },
+        }),
     ),
   );
 }

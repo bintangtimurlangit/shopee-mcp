@@ -119,59 +119,46 @@ export function registerReviewTools(server: McpServer): void {
     async ({ filter, page, ...product }) => {
       const ids = requireProductIds(product);
       return cached(['reviews', ids.shopId, ids.itemId, filter, page], async () => {
-        let reachedPage = 1;
-        let filterMissing = false;
         const pageUrl = shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`);
-        const collected = await shopeeCaptureAll(pageUrl, {
+        const { last, reachedPage } = await shopeeCaptureAll(pageUrl, {
           apiMatches: [RATINGS_API],
+          // Reviews are lazy-loaded when their section scrolls into view.
+          until: { done: (c) => c.some(isRatings), timeoutMs: 30000, scrollPx: 800 },
           interact: async (p, got) => {
             const count = (): number => got.filter(isRatings).length;
-
-            // Reviews are lazy-loaded when their section scrolls into view.
-            const loaded = await waitForCollected(
-              got,
-              () => count() > 0,
-              30000,
-              () => p.mouse.wheel(0, 800),
-            );
-            if (!loaded) return;
+            if (!count()) {
+              throw new ShopeeAPIError(
+                'Reviews never loaded on the product page. Check the IDs, or retry. Shopee loads reviews only as the page scrolls.',
+              );
+            }
 
             if (filter !== 'all') {
               const before = count();
-              if (!(await clickFilter(p, filter))) {
-                filterMissing = true;
-                return;
-              }
               // No fresh response means the filter didn't take — don't pass off the
               // unfiltered page as filtered.
-              if (!(await waitForCollected(got, () => count() > before, 12000))) {
-                filterMissing = true;
-                return;
+              const applied =
+                (await clickFilter(p, filter)) &&
+                (await waitForCollected(got, () => count() > before, 12000));
+              if (!applied) {
+                throw new ToolError(
+                  `Could not apply the "${filter}" review filter on this product (there may be no such reviews). Try filter="all".`,
+                );
               }
             }
 
+            let reachedPage = 1;
             for (let n = 2; n <= page; n++) {
               const before = count();
               if (!(await clickNextPage(p))) break;
               if (!(await waitForCollected(got, () => count() > before, 12000))) break;
               reachedPage = n;
             }
+
+            const last = got.filter(isRatings).at(-1)?.json as RatingsResponse;
+            await checkShopeeJson(last, RATINGS_API);
+            return { last, reachedPage };
           },
         });
-
-        if (filterMissing) {
-          throw new ToolError(
-            `Could not apply the "${filter}" review filter on this product (there may be no such reviews). Try filter="all".`,
-          );
-        }
-
-        const last = collected.filter(isRatings).at(-1)?.json as RatingsResponse | undefined;
-        if (!last) {
-          throw new ShopeeAPIError(
-            'Reviews never loaded on the product page. Check the IDs, or retry. Shopee loads reviews only as the page scrolls.',
-          );
-        }
-        await checkShopeeJson(last, RATINGS_API);
 
         const ratings = last.data?.ratings ?? [];
         const summary = last.data?.item_rating_summary;

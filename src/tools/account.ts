@@ -14,7 +14,7 @@ import {
   shopeeCaptureAll,
   shopeeUrl,
 } from '../api/client.js';
-import { BASE_URL, CURRENCY, waitForCollected } from '../browser/session.js';
+import { BASE_URL, CURRENCY } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { ToolError } from '../utils/errors.js';
@@ -331,24 +331,22 @@ export function registerAccountTools(server: McpServer): void {
           return lists.length > 0 && n === 0;
         };
         // Orders load 5 at a time as the list scrolls.
-        const collected = await shopeeCaptureAll(
+        const lists = await shopeeCaptureAll(
           shopeeUrl(`/user/purchase/?type=${ORDER_TABS[status]}`),
           {
             apiMatches: ['order/get_order_list', 'order/get_all_order_and_checkout_list'],
-            interact: async (page, got) => {
-              await waitForCollected(
-                got,
-                (c) => collectOrders(c.filter(isOrderList)).length >= limit || listIsDone(c),
-                Math.min(45000, 10000 + limit * 1200),
-                () => page.mouse.wheel(0, 1200),
-              );
+            until: {
+              done: (c) => collectOrders(c.filter(isOrderList)).length >= limit || listIsDone(c),
+              timeoutMs: Math.min(45000, 10000 + limit * 1200),
+              scrollPx: 1200,
             },
+            interact: async (_page, got) => got.filter(isOrderList),
           },
         );
-        const orders = collectOrders(collected.filter(isOrderList)).slice(0, limit);
-        if (!collected.some(isOrderList)) {
+        if (!lists.length) {
           throw new ShopeeAPIError('Your order list did not load. Retry in a moment.');
         }
+        const orders = collectOrders(lists).slice(0, limit);
         if (orders.length === 0) return `🧾 No orders in "${status}".`;
         return [`🧾 **Your orders** (${status}, ${orders.length} shown)`, '']
           .concat(orders.map((o, i) => formatOrder(o, i + 1)).join('\n\n'))
@@ -422,30 +420,30 @@ export function registerAccountTools(server: McpServer): void {
         annotations: READ,
       },
       async () => {
-        const got = await shopeeCaptureAll(shopeeUrl('/user/coin'), {
+        const { summary, tx } = await shopeeCaptureAll(shopeeUrl('/user/coin'), {
           apiMatches: ['coin/get_user_coins_summary', 'coin/get_user_coin_transaction_list'],
-          interact: async (_page, c) => {
-            await waitForCollected(c, (x) => x.length >= 2, 20000);
-          },
+          until: { done: (c) => c.length >= 2, timeoutMs: 20000 },
+          interact: async (_page, got) => ({
+            summary: await collectedJson<{
+              data?: { coin_info?: { available_amount?: number; fe_available_amount?: number } };
+            }>(got, 'get_user_coins_summary', {
+              orThrow: new ShopeeAPIError('Your coin balance did not load. Retry in a moment.'),
+            }),
+            tx:
+              (
+                await collectedJson<{
+                  data?: {
+                    coin_transactions?: Array<{
+                      ctime?: number;
+                      amount?: number;
+                      name?: string;
+                      reason?: string;
+                    }> | null;
+                  };
+                }>(got, 'get_user_coin_transaction_list')
+              )?.data?.coin_transactions ?? [],
+          }),
         });
-        const summary = await collectedJson<{
-          data?: { coin_info?: { available_amount?: number; fe_available_amount?: number } };
-        }>(got, 'get_user_coins_summary');
-        if (!summary)
-          throw new ShopeeAPIError('Your coin balance did not load. Retry in a moment.');
-        const tx =
-          (
-            await collectedJson<{
-              data?: {
-                coin_transactions?: Array<{
-                  ctime?: number;
-                  amount?: number;
-                  name?: string;
-                  reason?: string;
-                }> | null;
-              };
-            }>(got, 'get_user_coin_transaction_list')
-          )?.data?.coin_transactions ?? [];
         // `fe_available_amount` is the display value; fall back to the raw field,
         // which (like prices) is assumed to be ×100000.
         const info = summary.data?.coin_info;
@@ -488,15 +486,14 @@ export function registerAccountTools(server: McpServer): void {
         const isTab = (c: CollectedResponse): boolean =>
           c.url.includes('notification/get_notifications') &&
           c.url.includes(`action_cate=${tab.cate}`);
-        const got = await shopeeCaptureAll(shopeeUrl(`/user/notifications/${tab.path}`), {
+        const res = await shopeeCaptureAll(shopeeUrl(`/user/notifications/${tab.path}`), {
           apiMatches: ['notification/get_notifications'],
-          interact: async (_page, c) => {
-            await waitForCollected(c, (x) => x.some(isTab), 20000);
-          },
+          interact: (_page, got) =>
+            collectedJson<{ data?: { actions?: NotificationAction[] | null } }>(got, isTab, {
+              timeoutMs: 20000,
+              orThrow: new ShopeeAPIError('Your notifications did not load. Retry in a moment.'),
+            }),
         });
-        const res = got.find(isTab)?.json as
-          { data?: { actions?: NotificationAction[] | null } } | undefined;
-        if (!res) throw new ShopeeAPIError('Your notifications did not load. Retry in a moment.');
         const actions = (res.data?.actions ?? []).slice(0, limit);
         if (actions.length === 0) return `🔔 No ${category} notifications.`;
         return [`🔔 **${category.charAt(0).toUpperCase() + category.slice(1)} notifications**`, '']

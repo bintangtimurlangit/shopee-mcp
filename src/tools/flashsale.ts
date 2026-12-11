@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { ShopeeAPIError, collectedJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, TIMEZONE, waitForCollected } from '../browser/session.js';
+import { BASE_URL, CURRENCY, TIMEZONE } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { formatCount, formatDateTime, formatPrice } from '../utils/format.js';
@@ -57,21 +57,19 @@ export function registerFlashSaleTools(server: McpServer): void {
     ({ limit }) =>
       cached(['flash', limit], async () => {
         // The page fetches deals in batches of ~16 as they scroll into view.
-        const collected = await shopeeCaptureAll(shopeeUrl('/flash_sale'), {
+        const { sessions, items } = await shopeeCaptureAll(shopeeUrl('/flash_sale'), {
           apiMatches: [SESSIONS_API, ITEMS_API],
-          interact: async (page, got) => {
-            await waitForCollected(
-              got,
-              (c) => collectFlashItems(c).length >= limit,
-              Math.min(45000, 12000 + limit * 600),
-              () => page.mouse.wheel(0, 900),
-            );
+          until: {
+            done: (c) => collectFlashItems(c).length >= limit,
+            timeoutMs: Math.min(45000, 12000 + limit * 600),
+            scrollPx: 900,
           },
+          interact: async (_page, got) => ({
+            sessions:
+              (await collectedJson<SessionsPayload>(got, SESSIONS_API))?.data?.sessions ?? [],
+            items: collectFlashItems(got),
+          }),
         });
-
-        const sessions =
-          (await collectedJson<SessionsPayload>(collected, SESSIONS_API))?.data?.sessions ?? [];
-        const items = collectFlashItems(collected);
         if (items.length === 0) {
           throw new ShopeeAPIError(
             'No flash-sale deals loaded. There may be no active session. If there is one, retry, since Shopee loads deals only as the page scrolls.',

@@ -717,6 +717,23 @@ test('collectedJson: finds a collected response and applies the same error check
   await assert.rejects(() => collectedJson(got, 'cart/get'), /Shopee API error 5: nope/);
 });
 
+test('collectedJson: picks by a test on the response, and can insist that one arrived', async () => {
+  const got = [
+    { url: 'https://x/api/v4/recommend?p=1', postData: '{"catid":1}', json: { n: 1 } },
+    { url: 'https://x/api/v4/recommend?p=2', postData: '{"catid":2}', json: { n: 2 } },
+    { url: 'https://x/api/v4/recommend?p=3', postData: '{"catid":3}', json: { error: 7 } },
+  ];
+  const forCat = (id: number) => (c: CollectedResponse) => c.postData.includes(`"catid":${id}`);
+  assert.deepEqual(await collectedJson(got, forCat(2)), { n: 2 });
+  await assert.rejects(
+    () => collectedJson(got, forCat(3)),
+    /Shopee API error 7 for \/api\/v4\/recommend/,
+  );
+  const missing = new ToolError('The feed did not load.');
+  await assert.rejects(() => collectedJson(got, forCat(9), { orThrow: missing }), missing);
+  assert.equal(await collectedJson(got, forCat(9)), undefined);
+});
+
 // ─── search filters ──────────────────────────────────────────────────────────
 
 test('buildSearchPath: plain query maps sort and zero-based page', () => {

@@ -3,12 +3,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import {
   ShopeeAPIError,
-  checkShopeeJson,
+  collectedJson,
   shopeeCapture,
   shopeeCaptureAll,
   shopeeUrl,
 } from '../api/client.js';
-import { waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
@@ -70,19 +69,19 @@ export function formatSuggestions(title: string, list: string[]): string {
 async function autocomplete(query: string): Promise<string> {
   // search_hint has no page of its own: it only fires while someone types into
   // the search box, so type the query there and keep the response for all of it.
-  const collected = await shopeeCaptureAll(shopeeUrl('/'), {
+  const hint = await shopeeCaptureAll(shopeeUrl('/'), {
     apiMatches: [HINT_API],
     interact: async (page, got) => {
       await page.waitForSelector(SEARCH_BOX, { timeout: 30000 });
       await page.focus(SEARCH_BOX);
       await page.keyboard.type(query, { delay: 120 });
-      await waitForCollected(got, (c) => !!hintFor(c, query), 15000);
+      return collectedJson<SearchHintResponse>(got, (c) => !!hintFor([c], query), {
+        timeoutMs: 15000,
+        orThrow: new ShopeeAPIError(`Shopee returned no suggestions for "${query}". Try again.`),
+      });
     },
   });
-  const hit = hintFor(collected, query);
-  if (!hit) throw new ShopeeAPIError(`Shopee returned no suggestions for "${query}". Try again.`);
-  await checkShopeeJson(hit.json, HINT_API);
-  const list = hintKeywords(hit.json as SearchHintResponse);
+  const list = hintKeywords(hint);
   return list.length
     ? formatSuggestions(`🔎 Search suggestions for "${query}"`, list)
     : `No suggestions for "${query}". Try fewer or different letters.`;
@@ -208,21 +207,14 @@ async function browseCategory(catid: string, sort: CategorySort, limit: number):
 
   if (sort === 'recommended') {
     // The default view is Shopee's recommendation feed for the category.
-    const collected = await shopeeCaptureAll(shopeeUrl(path), {
+    const data = await shopeeCaptureAll(shopeeUrl(path), {
       apiMatches: [FEED_API],
-      interact: async (page, got) => {
-        await waitForCollected(
-          got,
-          (c) => c.some(isFeed),
-          40000,
-          () => page.mouse.wheel(0, 900),
-        );
-      },
+      until: { done: (c) => c.some(isFeed), timeoutMs: 40000, scrollPx: 900 },
+      interact: (_page, got) =>
+        collectedJson<RecommendResponse>(got, isFeed, {
+          orThrow: new ShopeeAPIError('The category page did not load its products. Try again.'),
+        }),
     });
-    const feed = collected.find(isFeed);
-    if (!feed) throw new ShopeeAPIError(`The category page did not load its products. Try again.`);
-    await checkShopeeJson(feed.json, FEED_API);
-    const data = feed.json as RecommendResponse;
     const items = recommendItems(data).slice(0, limit);
     if (!items.length) return `No products listed in ${category.display_name}.`;
     return formatCategoryListing(category, items, data.data?.total ?? items.length, 'recommended');
@@ -294,36 +286,29 @@ async function recommendations(
   limit: number,
 ): Promise<string> {
   const { api } = PDP_FEEDS[kind];
-  const collected = await shopeeCaptureAll(shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`), {
-    apiMatches: ['pdp/get_pc', api],
-    interact: async (page, got) => {
-      await waitForCollected(
-        got,
-        (c) => !!pdpFeed(c, kind, ids.itemId),
-        45000,
-        // Wheel events scroll whatever is under the pointer, so keep it over the page.
-        async () => {
-          await page.mouse.move(683, 400);
-          await page.mouse.wheel(0, 1200);
-          await page.waitForTimeout(1000);
-        },
-      );
+  const isFeed = (c: CollectedResponse): boolean => !!pdpFeed([c], kind, ids.itemId);
+  const { feed, title } = await shopeeCaptureAll(
+    shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`),
+    {
+      apiMatches: ['pdp/get_pc', api],
+      until: { done: (c) => c.some(isFeed), timeoutMs: 45000, scrollPx: 1200 },
+      interact: async (_page, got) => ({
+        feed: await collectedJson<RecommendResponse>(got, isFeed, {
+          orThrow: new ShopeeAPIError(
+            'The product page did not load its recommendations. Check the IDs, or try again.',
+          ),
+        }),
+        title: (got.find((c) => c.url.includes('pdp/get_pc'))?.json as PdpResponse | undefined)
+          ?.data?.item?.title,
+      }),
     },
-  });
-  const feed = pdpFeed(collected, kind, ids.itemId);
-  if (!feed) {
-    throw new ShopeeAPIError(
-      'The product page did not load its recommendations. Check the IDs, or try again.',
-    );
-  }
-  await checkShopeeJson(feed.json, api);
-  const items = recommendItems(feed.json as RecommendResponse)
+  );
+  const items = recommendItems(feed)
     .filter((r) => String(r.itemid) !== ids.itemId)
     .slice(0, limit);
   if (!items.length)
     return `Shopee shows no ${PDP_FEEDS[kind].title.toLowerCase()} for this product.`;
-  const pdp = collected.find((c) => c.url.includes('pdp/get_pc'))?.json as PdpResponse | undefined;
-  return formatRecommendations(kind, ids, pdp?.data?.item?.title, items);
+  return formatRecommendations(kind, ids, title, items);
 }
 
 export function registerDiscoverTools(server: McpServer): void {

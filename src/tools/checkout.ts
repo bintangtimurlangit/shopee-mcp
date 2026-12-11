@@ -13,7 +13,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
-import { checkShopeeJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { collectedJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
 import { CURRENCY, clickButton, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
@@ -73,8 +73,12 @@ export const togglesFor = (lines: CartItem[], want: Set<string>): CartItem[] =>
 
 const CHECKOUT_BUTTON = '^(check ?out|結帳|结账|去買單|去买单)( ?\\(\\d+\\))?$';
 
+const isPath =
+  (path: string) =>
+  (c: CollectedResponse): boolean =>
+    new URL(c.url).pathname.endsWith(path);
 const responsesTo = (got: CollectedResponse[], path: string): CollectedResponse[] =>
-  got.filter((c) => new URL(c.url).pathname.endsWith(path));
+  got.filter(isPath(path));
 
 /** Accepted cart/update calls that left this line's checkbox in the `ticked` state. */
 export const selectionUpdates = (
@@ -348,19 +352,16 @@ export function formatCheckoutPreview(p: CheckoutPreview, currency: string): str
 // ─── The tool ────────────────────────────────────────────────────────────────
 
 async function previewCheckout(selection: CheckoutSelection): Promise<string> {
-  let preview: CheckoutPreview | undefined;
   let restoreNote = '';
-  let failure: unknown;
-
   try {
-    await shopeeCaptureAll(shopeeUrl('/cart'), {
+    const preview = await shopeeCaptureAll(shopeeUrl('/cart'), {
       apiMatches: ['cart/get', 'cart/update', 'checkout/get'],
       interact: async (page, got) => {
-        await waitForCollected(got, (c) => responsesTo(c, '/cart/get').length > 0, 30000);
-        const first = responsesTo(got, '/cart/get')[0];
-        if (!first) throw new ToolError('The cart did not load. Nothing was changed.');
-        await checkShopeeJson(first.json, 'cart/get');
-        const lines = cartLines(first.json as CartResponse);
+        const cart = await collectedJson<CartResponse>(got, isPath('/cart/get'), {
+          timeoutMs: 30000,
+          orThrow: new ToolError('The cart did not load. Nothing was changed.'),
+        });
+        const lines = cartLines(cart);
         const wasTicked = new Set(lines.filter((l) => l.checkout).map(lineKey));
         const want = new Set(linesToPreview(lines, selection).map(lineKey));
         // Give React a moment to paint the rows the payload describes.
@@ -381,27 +382,22 @@ async function previewCheckout(selection: CheckoutSelection): Promise<string> {
               'Could not find an enabled Checkout button in the cart. Nothing was ordered.',
             );
           }
-          await waitForCollected(got, (c) => responsesTo(c, '/checkout/get').length > 0, 30000);
-          const hit = responsesTo(got, '/checkout/get')[0];
-          if (!hit)
-            throw new ToolError('Shopee did not open its checkout page. Nothing was ordered.');
-          await checkShopeeJson(hit.json, 'checkout/get');
-          preview = checkoutPreviewFrom(hit.json as CheckoutGetResponse);
-        } catch (e) {
-          failure = e;
+          return checkoutPreviewFrom(
+            await collectedJson<CheckoutGetResponse>(got, isPath('/checkout/get'), {
+              timeoutMs: 30000,
+              orThrow: new ToolError('Shopee did not open its checkout page. Nothing was ordered.'),
+            }),
+          );
+        } finally {
+          restoreNote = await restoreSelection(page, got, wasTicked);
         }
-        restoreNote = await restoreSelection(page, got, wasTicked);
       },
     });
+    return formatCheckoutPreview(preview, CURRENCY) + (restoreNote ? `\n${restoreNote}` : '');
   } catch (e) {
-    // Thrown before anything was ticked, or by the capture after the restore ran.
-    failure = e;
+    // Whatever went wrong, a cart left with different ticks has to be said.
+    throw restoreNote ? new NotedError(e, restoreNote) : e;
   }
-
-  // Whatever went wrong, a cart left with different ticks has to be said.
-  if (failure) throw restoreNote ? new NotedError(failure, restoreNote) : failure;
-  if (!preview) throw new ToolError('Shopee returned no checkout data. Nothing was ordered.');
-  return formatCheckoutPreview(preview, CURRENCY) + (restoreNote ? `\n${restoreNote}` : '');
 }
 
 export function registerCheckoutTools(server: McpServer): void {

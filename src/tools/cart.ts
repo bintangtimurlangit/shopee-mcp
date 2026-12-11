@@ -193,12 +193,11 @@ export function formatAdded(
  */
 async function addToCart(ids: ProductIds, modelId: string | undefined, quantity: number) {
   const productUrl = shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`);
-  let summary = '';
 
-  await shopeeCaptureAll(productUrl, {
+  return shopeeCaptureAll(productUrl, {
     apiMatches: ['pdp/get_pc'],
     interact: async (page, got) => {
-      const data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', 30000);
+      const data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', { timeoutMs: 30000 });
       const item = data?.data?.item;
       if (!item) throw new ToolError('Could not read product data. Nothing was added.');
 
@@ -239,10 +238,9 @@ async function addToCart(ids: ProductIds, modelId: string | undefined, quantity:
         );
       }
 
-      summary = formatAdded(data.data, model, quantity, productUrl, added.request().postData());
+      return formatAdded(data.data, model, quantity, productUrl, added.request().postData());
     },
   });
-  return summary;
 }
 
 // ─── cart page edits ─────────────────────────────────────────────────────────
@@ -492,18 +490,14 @@ export function registerCartTools(server: McpServer): void {
           openWorldHint: true,
         },
       },
-      async ({ itemId, modelId, quantity }) => {
-        let outcome: string | undefined;
-        let line: CartItem | undefined;
-        let applied = 0;
-
-        await shopeeCaptureAll(shopeeUrl('/cart'), {
+      ({ itemId, modelId, quantity }) =>
+        shopeeCaptureAll(shopeeUrl('/cart'), {
           apiMatches: ['cart/get', 'cart/update'],
           interact: async (page, got) => {
-            const cart = await collectedJson<CartResponse>(got, 'cart/get', 30000);
-            if (!cart) {
-              throw new ToolError('The cart did not load. Nothing was changed.');
-            }
+            const cart = await collectedJson<CartResponse>(got, 'cart/get', {
+              timeoutMs: 30000,
+              orThrow: new ToolError('The cart did not load. Nothing was changed.'),
+            });
             const blocks = cart.data?.cart_blocks ?? [];
             const { matches, item } = findCartItem(blocks, itemId, modelId);
             if (matches.length === 0) {
@@ -516,7 +510,16 @@ export function registerCartTools(server: McpServer): void {
                 `Item ${itemId} is in your cart in ${matches.length} variants. Pass the exact \`modelId\` from get_cart. Nothing was changed.`,
               );
             }
-            line = item;
+            const name = `${item.name}${item.model_name ? ` (${item.model_name})` : ''}`;
+            const diff = quantity - item.quantity;
+            if (quantity !== 0 && diff === 0) {
+              return `ℹ️ Quantity is already ${quantity}. Nothing was changed.`;
+            }
+            if (quantity !== 0 && Math.abs(diff) > MAX_QUANTITY_STEP) {
+              throw new ToolError(
+                `That changes the quantity by ${Math.abs(diff)}; the limit is ${MAX_QUANTITY_STEP} per call. Nothing was changed.`,
+              );
+            }
             // Give React a moment to paint the rows the payload describes.
             await page.waitForTimeout(1500);
 
@@ -534,48 +537,29 @@ export function registerCartTools(server: McpServer): void {
               return hit.clicked;
             };
 
-            const diff = quantity - item.quantity;
             if (quantity === 0) {
               if (!(await click(DELETE))) {
                 throw new ToolError(
                   "Could not find this line's Delete button. Nothing was changed.",
                 );
               }
-              await waitForCollected(got, (c) => cartEdits(c, item) > 0, 12000);
-              applied = cartEdits(got, item);
-              return;
+              if (!(await waitForCollected(got, (c) => cartEdits(c, item) > 0, 12000))) {
+                throw new ToolError(`Shopee did not confirm removing ${name}.`);
+              }
+              return `🗑 Removed from your cart: ${name}`;
             }
-            if (diff === 0) {
-              outcome = `ℹ️ Quantity is already ${quantity}. Nothing was changed.`;
-              return;
-            }
-            if (Math.abs(diff) > MAX_QUANTITY_STEP) {
-              throw new ToolError(
-                `That changes the quantity by ${Math.abs(diff)}; the limit is ${MAX_QUANTITY_STEP} per call. Nothing was changed.`,
-              );
-            }
+
             for (let n = 0; n < Math.abs(diff); n++) {
               const before = cartEdits(got, item);
               if (!(await click(diff > 0 ? INCREASE : DECREASE))) break;
               if (!(await waitForCollected(got, (c) => cartEdits(c, item) > before, 12000))) break;
             }
-            applied = cartEdits(got, item);
+            const applied = cartEdits(got, item);
+            return applied === Math.abs(diff)
+              ? `✅ ${name}: quantity ${item.quantity} → ${quantity}`
+              : `⚠️ ${name}: only reached quantity ${item.quantity + Math.sign(diff) * applied} of ${quantity} (stock or a purchase limit may cap it).`;
           },
-        });
-
-        if (outcome) return outcome;
-        if (!line) throw new ToolError('Nothing was changed.');
-        const name = `${line.name}${line.model_name ? ` (${line.model_name})` : ''}`;
-        if (quantity === 0) {
-          if (!applied) throw new ToolError(`Shopee did not confirm removing ${name}.`);
-          return `🗑 Removed from your cart: ${name}`;
-        }
-        const target = Math.abs(quantity - line.quantity);
-        const reached = line.quantity + Math.sign(quantity - line.quantity) * applied;
-        return applied === target
-          ? `✅ ${name}: quantity ${line.quantity} → ${quantity}`
-          : `⚠️ ${name}: only reached quantity ${reached} of ${quantity} (stock or a purchase limit may cap it).`;
-      },
+        }),
     ),
   );
 }

@@ -90,23 +90,21 @@ export function stockLookupLabels(item: PdpItem | undefined, match?: string): st
  * Load the product page and click each option for its exact stock count, which
  * Shopee reveals only in the response to selecting a variant.
  */
-async function lookUpStock(
+function lookUpStock(
   pageUrl: string,
   match?: string,
 ): Promise<{ data?: PdpResponse; stockByName: Map<string, number> }> {
   const deadline = Date.now() + STOCK_BUDGET_MS;
-  const stockByName = new Map<string, number>();
-  let data: PdpResponse | undefined;
-
-  await shopeeCaptureAll(pageUrl, {
+  return shopeeCaptureAll(pageUrl, {
     apiMatches: ['pdp/get_pc'],
     interact: async (page, got) => {
-      data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', 30000);
+      const stockByName = new Map<string, number>();
+      const data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', { timeoutMs: 30000 });
       const labels = stockLookupLabels(data?.data?.item, match).slice(0, MAX_STOCK_LOOKUPS);
-      if (labels.length === 0) return;
+      if (labels.length === 0) return { data, stockByName };
       if (!(await waitForButton(page, exactly(...labels)))) {
         debug('Variant options never rendered; skipping stock lookups');
-        return;
+        return { data, stockByName };
       }
       // The buttons render before React attaches their handlers; let it settle.
       await page.waitForTimeout(3000);
@@ -131,9 +129,9 @@ async function lookUpStock(
           SelectVariationResponse | null | undefined;
         if (typeof selected?.data?.stock === 'number') stockByName.set(label, selected.data.stock);
       }
+      return { data, stockByName };
     },
   });
-  return { data, stockByName };
 }
 
 function stockLabel(r: VariantRow): string {

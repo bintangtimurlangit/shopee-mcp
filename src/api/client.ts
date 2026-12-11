@@ -191,40 +191,68 @@ export async function shopeeCapture<T>(
 /**
  * captureAll for tools that drive the page: fails fast when signed out, and
  * reports an anti-bot rejection in anything collected instead of letting the
- * caller mistake a blocked response for an empty one.
+ * caller mistake a blocked response for an empty one. Resolves to what
+ * `interact` returned.
  */
-export async function shopeeCaptureAll(
-  pageUrl: string,
-  opts: CollectOptions,
-): Promise<CollectedResponse[]> {
+export async function shopeeCaptureAll<T>(pageUrl: string, opts: CollectOptions<T>): Promise<T> {
   assertNotCoolingDown();
   await requireLogin();
-  return inTurn(async () => {
-    assertNotCoolingDown();
-    const collected = await captureAll(pageUrl, opts);
+  const refuseBlocked = async (collected: CollectedResponse[]): Promise<void> => {
     for (const c of collected) {
       if ((c.json as { error?: unknown } | null)?.error === ANTIBOT_ERROR) {
         await checkShopeeJson(c.json, opts.apiMatches.find((m) => c.url.includes(m)) ?? c.url);
       }
     }
-    return collected;
+  };
+  return inTurn(async () => {
+    assertNotCoolingDown();
+    const { value, collected } = await captureAll(pageUrl, {
+      ...opts,
+      interact: async (page, got) => {
+        try {
+          return await opts.interact(page, got);
+        } catch (e) {
+          // A block explains the failure better than whatever it made go missing.
+          await refuseBlocked(got);
+          throw e;
+        }
+      },
+    });
+    await refuseBlocked(collected);
+    return value;
   });
 }
 
 /**
- * The first collected response for `apiMatch`, error-checked like shopeeCapture's.
- * Waits up to `timeoutMs` for it; undefined if the page never fired it.
+ * The first collected response that `match` picks (a URL substring, or a test),
+ * error-checked like shopeeCapture's. Waits up to `timeoutMs` for it. If the
+ * page never fired it, throws `orThrow` when given and resolves to undefined
+ * otherwise.
  */
 export async function collectedJson<T>(
   collected: CollectedResponse[],
-  apiMatch: string,
-  timeoutMs = 0,
+  match: string | ((c: CollectedResponse) => boolean),
+  opts: { timeoutMs?: number; orThrow: Error },
+): Promise<T>;
+export async function collectedJson<T>(
+  collected: CollectedResponse[],
+  match: string | ((c: CollectedResponse) => boolean),
+  opts?: { timeoutMs?: number },
+): Promise<T | undefined>;
+export async function collectedJson<T>(
+  collected: CollectedResponse[],
+  match: string | ((c: CollectedResponse) => boolean),
+  { timeoutMs = 0, orThrow }: { timeoutMs?: number; orThrow?: Error } = {},
 ): Promise<T | undefined> {
-  const find = (): CollectedResponse | undefined => collected.find((c) => c.url.includes(apiMatch));
-  await waitForCollected(collected, () => !!find(), timeoutMs);
-  const hit = find();
-  if (hit) await checkShopeeJson(hit.json, apiMatch);
-  return hit?.json as T | undefined;
+  const picks = typeof match === 'string' ? (c: CollectedResponse) => c.url.includes(match) : match;
+  await waitForCollected(collected, (c) => c.some(picks), timeoutMs);
+  const hit = collected.find(picks);
+  if (!hit) {
+    if (orThrow) throw orThrow;
+    return undefined;
+  }
+  await checkShopeeJson(hit.json, typeof match === 'string' ? match : new URL(hit.url).pathname);
+  return hit.json as T;
 }
 
 /**

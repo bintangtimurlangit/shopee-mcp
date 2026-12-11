@@ -246,31 +246,39 @@ export interface CollectedResponse {
   json: unknown;
 }
 
-export interface CollectOptions {
+export interface CollectOptions<T> {
   /** A response is collected when its URL contains any of these substrings. */
   apiMatches: string[];
   /**
-   * Drives the page after navigation (scrolling, clicking filters, paging) while
-   * responses keep being collected. `collected` fills in live, so the callback
-   * can wait on it with waitForCollected.
+   * Scroll the page until `done` is satisfied or `timeoutMs` passes, for data
+   * Shopee fetches as it scrolls into view. Without `scrollPx` it only waits.
    */
-  interact?: (page: Page, collected: CollectedResponse[]) => Promise<void>;
+  until?: {
+    done: (collected: CollectedResponse[]) => boolean;
+    timeoutMs: number;
+    scrollPx?: number;
+  };
+  /**
+   * Runs after navigation (and `until`), under the page lock, while responses
+   * keep being collected: it reads them, clicks Shopee's own buttons, and
+   * returns the call's result. `collected` fills in live.
+   */
+  interact: (page: Page, collected: CollectedResponse[]) => Promise<T>;
   timeoutMs?: number;
 }
 
 /**
  * Navigate to `pageUrl` and collect every matching API response fired while the
- * page loads and `interact` runs — for data Shopee only fetches on scroll or
- * click (reviews, flash-sale batches, per-variant stock), which a single
- * captureJson can't reach. `interact` runs under the page lock, so it is also
- * where a tool clicks Shopee's own buttons.
+ * page loads and is driven, for data Shopee only fetches on scroll or click
+ * (reviews, flash-sale batches, per-variant stock), which a single captureJson
+ * can't reach. Resolves to what `interact` returned and everything collected.
  *
  * Matches any `/api/vN/` path, not just v4: reviews still live on /api/v2.
  */
-export async function captureAll(
+export async function captureAll<T>(
   pageUrl: string,
-  opts: CollectOptions,
-): Promise<CollectedResponse[]> {
+  opts: CollectOptions<T>,
+): Promise<{ value: T; collected: CollectedResponse[] }> {
   const timeoutMs = opts.timeoutMs ?? 60000;
   return withLock(async () => {
     const page = await getPage();
@@ -294,12 +302,28 @@ export async function captureAll(
     page.on('response', onResponse);
     try {
       await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-      if (opts.interact) await opts.interact(page, collected);
+      const { until } = opts;
+      if (until) {
+        const px = until.scrollPx;
+        await waitForCollected(
+          collected,
+          until.done,
+          until.timeoutMs,
+          px === undefined
+            ? undefined
+            : async () => {
+                // Wheel events scroll whatever is under the pointer, so keep it over the page.
+                await page.mouse.move(683, 400);
+                await page.mouse.wheel(0, px);
+              },
+        );
+      }
+      const value = await opts.interact(page, collected);
       await Promise.all(pending);
+      return { value, collected };
     } finally {
       page.off('response', onResponse);
     }
-    return collected;
   });
 }
 
