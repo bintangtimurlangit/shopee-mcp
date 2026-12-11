@@ -15,20 +15,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ### Added
 
-- **One `shopee-mcp` command for setup.** `shopee-mcp install` downloads the browser before the first tool call, and `install --prune` deletes old browser builds a previous version left behind. `shopee-mcp login` signs in from a terminal. `shopee-mcp doctor` checks Node, the browser download, the display, the profile and whether another process holds it, and prints a fix for each problem. `doctor --login` also checks the saved session.
-- **New tool `login`.** It opens Shopee's sign-in page in the window the server already has open and waits while you sign in, so you no longer need a second terminal. It also lifts the anti-bot pause once you have solved a captcha.
+- **One `shopee-mcp` command for setup.** `shopee-mcp install` downloads the browser before the first tool call, and `install --prune` deletes old browser builds a previous version left behind. It refuses while a browser is running on the profile. `shopee-mcp login` signs in from a terminal. `shopee-mcp doctor` checks Node, the browser download, the display, the profile and whether another process holds it, and prints a fix for each problem. `doctor --login` also checks the saved session.
+- **New tool `login`.** It opens Shopee's sign-in page in the window the server already has open and waits while you sign in, so you no longer need a second terminal. If the anti-bot pause is on, it ends the pause once Shopee loads normally again, for example after you solve the captcha in the browser window.
 - **New tool `search_shops`.** Finds shops by name or keyword, with badges, rating, followers and response rate.
 - **New tool `compare_products`.** Puts 2 to 5 products side by side (price, voucher price, rating, units sold, stock, shop, shipping) and marks the cheapest.
 - **New tool `get_search_suggestions`.** Returns Shopee's completions for a partial query, or the searches trending now.
 - **New tools `get_categories` and `browse_category`.** Walk Shopee's category tree and list the products in a category, sorted by Shopee's ranking, sales, newest or price.
 - **New tool `get_recommendations`.** Lists what Shopee recommends on a product page: similar products from any shop, or more from the same shop.
-- **New account tool `preview_checkout`.** Prices chosen cart lines on Shopee's checkout page (subtotal, shipping per shop, service fee, damage protection, vouchers, coins, total) without placing an order. It clicks nothing on the checkout page, puts the cart's ticks back afterwards, and reports no address, name, phone or payment method.
+- **New account tool `preview_checkout`.** Prices chosen cart lines on Shopee's checkout page (subtotal, shipping per shop, service fee, damage protection, vouchers, coins, total) without placing an order. It clicks nothing on the checkout page and reports no address, name, phone or payment method. Afterwards it puts the cart's ticks back and reads the cart again to check them. If it cannot confirm that, the answer says so, also when the preview itself failed.
 - **Thailand, Vietnam, the Philippines and Brazil.** `SHOPEE_DOMAIN` accepts `shopee.co.th`, `shopee.vn`, `shopee.ph` and `shopee.com.br`, with the matching locale, timezone and currency. These sites have not been tested live yet, and the account actions do not work on the Thai, Vietnamese or Brazilian sites because they match English, Indonesian and Chinese button labels only.
 - `search_products` and `get_product_detail` show the price with the shop voucher next to the price without it, and the product page gives the voucher code.
 - `search_products`, `get_product_detail` and `compare_products` return structured data beside the text, with prices in whole currency units.
 - `get_product_variants` takes `match`, which limits the exact stock lookup to variants whose names contain the given text.
 - The browser closes after 5 minutes without a tool call and opens again on the next one. Set `SHOPEE_BROWSER_IDLE_MS` to change this, or `0` to keep it open.
-- After Shopee's anti-bot check fires, the server refuses further Shopee calls for 3 minutes, because retrying straight away tends to extend the block. Set `SHOPEE_ANTIBOT_COOLDOWN_MS` to change this.
+- After Shopee's anti-bot check fires, the server refuses further Shopee calls for 3 minutes, because retrying straight away tends to extend the block. Calls that were already waiting for the page are refused too. Set `SHOPEE_ANTIBOT_COOLDOWN_MS` to change this.
 - Calls that change your account start 2 to 4 seconds apart.
 - `SHOPEE_VARIANT_BUDGET_MS` sets the time limit for exact stock lookups.
 - `server.json` and `mcpName`, for listing the server in the MCP Registry.
@@ -37,12 +37,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 - The headline price no longer has the shop voucher taken off. Shopee's own headline assumes you claim the voucher and meet its minimum spend, so the server now reports the price everyone pays and shows the voucher price separately.
 - CloakBrowser moves from 0.5.10 to 0.6.5 and is pinned to the 0.6 line. Version 0.7 and later need a license key on every launch, so a new user's first call would fail until they registered one. A `CLOAKBROWSER_LICENSE_KEY` is optional and downloads CloakBrowser's newer Pro build. CloakBrowser's "Update available" notice is hidden, because the update it suggests needs a key.
-- `playwright-core` 1.65 replaces the full `playwright` package, which only supplied types. Other updates: `@modelcontextprotocol/sdk` 1.32, `zod` 4, `dotenv` 18, and development tooling.
+- `playwright-core` 1.65 replaces the full `playwright` package, which only supplied types. Other updates: `@modelcontextprotocol/sdk` 1.32, `zod` 4, and development tooling.
 - With zod 4, the advertised tool input schemas no longer state `additionalProperties: false`. Unknown arguments were already dropped, not rejected.
 - Shopee's anti-bot error (`90309999`) while you are signed in now says a captcha needs solving, instead of telling you to log in again.
 - Every sign-in hint names the `login` tool first, then `npx -y @bintangtimurlangit/shopee-mcp login`.
 - A timed-out page load is retried within one 100-second budget, instead of two full 60-second attempts.
 - `add_to_cart` loads the product page once instead of twice.
+- `update_cart_item` waits for the cart row to appear instead of a fixed 1.5 seconds, and `add_to_cart` skips a 1.2 second wait on listings without variants.
+- An invalid `SHOPEE_LOCALE` (for example `id_ID`) is ignored with a warning, and the storefront's locale is used.
+- A blank `CACHE_TTL_MS` means the default 30 seconds. Before, it turned the cache off.
 - "No results" and "no variants" answers are cached for `CACHE_TTL_MS` like any other result.
 - Tool descriptions and messages are rewritten in plain words.
 - The unit tests run on `node:test`, and `npm run typecheck` checks them too.
@@ -51,6 +54,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 - `add_to_cart` and `get_product_variants` failed on single-model listings whose variant list holds an empty placeholder option. `get_product_variants` also printed an empty variant name for them (#57, reported by [@jingming295](https://github.com/jingming295)).
 - `add_to_cart` failed on listings with a variant group that has only one option, because Shopee shows no selector for it.
+- `update_cart_item` could change the wrong cart line when an item was in the cart in several variants and one variant's name contained another's (L and XL), or when another item's ID began with the same digits. It now acts only when exactly one row matches, and otherwise changes nothing and says so.
+- `update_cart_item` counted a change that Shopee had rejected, or one made to another line, as applied.
+- `add_to_cart` reported a failure after the item was already in the cart when Shopee's reply carried no price, which invited a second add.
+- `add_to_cart` and `get_product_variants` could pick the wrong option when two option names differ only by letter case.
+- `follow_shop` clicked Follow when it could not read whether you already follow the shop, then reported that nothing was changed.
+- The server waits for the browser to finish closing before it exits, so a session saved just before you quit is not lost.
 - A failed browser launch, or a browser window you closed by hand, made every later call fail until the server restarted. The next call now opens a new browser.
 - A page that failed to load could leave an unhandled promise rejection, which exits the server.
 - Eight tools that scroll or click through a page skipped Shopee's error checks, so a blocked response read as an empty one (for example "No orders").
@@ -63,6 +72,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 - Support for Node.js 18 and 20.
 - The `playwright` dependency, replaced by `playwright-core`.
+- The `dotenv` dependency. Node reads the `.env` file of a source checkout itself.
 
 ## [0.3.0] - 2026-09-29
 
