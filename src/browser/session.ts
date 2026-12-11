@@ -49,8 +49,21 @@ export function regionFor(domain: string): Region {
   return suffix ? REGION_DEFAULTS[suffix] : FALLBACK_REGION;
 }
 
+/** `raw` if it is a valid locale tag, else `fallback`: an invalid one makes every number format throw. */
+export function localeFrom(raw: string | undefined, fallback: string): string {
+  if (!raw?.trim()) return fallback;
+  try {
+    return Intl.getCanonicalLocales(raw.trim())[0] ?? fallback;
+  } catch {
+    process.stderr.write(
+      `[shopee-mcp] SHOPEE_LOCALE "${raw}" is not a valid locale (write it like ${fallback}). Using ${fallback}.\n`,
+    );
+    return fallback;
+  }
+}
+
 const region = regionFor(DOMAIN);
-export const LOCALE = process.env.SHOPEE_LOCALE || region.locale;
+export const LOCALE = localeFrom(process.env.SHOPEE_LOCALE, region.locale);
 export const TIMEZONE = process.env.SHOPEE_TIMEZONE || region.timezone;
 export const CURRENCY = region.currency;
 
@@ -315,17 +328,36 @@ export async function waitForCollected(
 // pointer first scrolls the element into view, which throws on Shopee's
 // virtualised option lists.
 
-/** `label` as a pattern for clickButton that matches it exactly. */
-export const exactly = (label: string): string =>
-  `^${label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+/** A button label to match: a case-insensitive regex source, or what `exactly` returns. */
+export type ButtonPattern = string | { source: string; flags: string };
+
+/**
+ * A pattern for any of `labels`, whole and with its case: option labels come
+ * from the listing, and "m" and "M" can be two different options.
+ */
+export const exactly = (...labels: string[]): ButtonPattern => ({
+  source: labels.map((l) => `^${l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`).join('|'),
+  flags: '',
+});
+
+const regexOf = (p: ButtonPattern): { source: string; flags: string } =>
+  typeof p === 'string' ? { source: p, flags: 'i' } : p;
 
 /**
  * Runs in the page. Finds the first <button> whose aria-label or text matches
  * and, when asked, clicks it unless it is disabled. Top-level on purpose: tsx
  * wraps nested named functions in a `__name` helper the page doesn't have.
  */
-function matchButton({ pattern, click }: { pattern: string; click: boolean }): boolean {
-  const re = new RegExp(pattern, 'i');
+function matchButton({
+  source,
+  flags,
+  click,
+}: {
+  source: string;
+  flags: string;
+  click: boolean;
+}): boolean {
+  const re = new RegExp(source, flags);
   const button = Array.from(document.querySelectorAll('button')).find(
     (b) =>
       re.test((b.getAttribute('aria-label') ?? '').trim()) || re.test((b.textContent ?? '').trim()),
@@ -337,17 +369,23 @@ function matchButton({ pattern, click }: { pattern: string; click: boolean }): b
   return true;
 }
 
-/** Click the button matching `pattern` (a case-insensitive regex source). */
-export function clickButton(page: Page, pattern: string): Promise<boolean> {
-  return page.evaluate(matchButton, { pattern, click: true });
+/** Click the button matching `pattern`. */
+export function clickButton(page: Page, pattern: ButtonPattern): Promise<boolean> {
+  return page.evaluate(matchButton, { ...regexOf(pattern), click: true });
 }
 
 /** Whether a matching button rendered in time; payloads land before React paints. */
-export function waitForButton(page: Page, pattern: string, timeoutMs = 30000): Promise<boolean> {
-  return page.waitForFunction(matchButton, { pattern, click: false }, { timeout: timeoutMs }).then(
-    () => true,
-    () => false,
-  );
+export function waitForButton(
+  page: Page,
+  pattern: ButtonPattern,
+  timeoutMs = 30000,
+): Promise<boolean> {
+  return page
+    .waitForFunction(matchButton, { ...regexOf(pattern), click: false }, { timeout: timeoutMs })
+    .then(
+      () => true,
+      () => false,
+    );
 }
 
 /**
@@ -360,7 +398,7 @@ export function waitForButton(page: Page, pattern: string, timeoutMs = 30000): P
  */
 export async function clickForResponse(
   page: Page,
-  pattern: string,
+  pattern: ButtonPattern,
   apiMatch: string,
   timeoutMs: number,
   attempts = 2,
@@ -372,7 +410,7 @@ export async function clickForResponse(
     if (!(await clickButton(page, pattern))) return undefined;
     const response = await fired;
     if (response) return response;
-    debug(`No ${apiMatch} response to clicking ${pattern} (attempt ${attempt})`);
+    debug(`No ${apiMatch} response to clicking ${regexOf(pattern).source} (attempt ${attempt})`);
   }
   return null;
 }

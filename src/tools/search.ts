@@ -3,7 +3,14 @@ import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { amount, formatCount, formatPrice, formatPriceRange } from '../utils/format.js';
+import {
+  amount,
+  asNumber,
+  asText,
+  formatCount,
+  formatPrice,
+  formatPriceRange,
+} from '../utils/format.js';
 import { READ_ONLY, limitArg, tool } from './shared.js';
 import type { SearchItemsResponse, SearchItem, ItemBasic, SearchResult } from '../api/types.js';
 
@@ -133,15 +140,15 @@ export function resultData(r: SearchResult): z.infer<(typeof searchShape)['resul
     shopId: String(r.shopid),
     itemId: String(r.itemid),
     url: `${BASE_URL}/product/${r.shopid}/${r.itemid}`,
-    name: r.name,
-    currency: r.currency || CURRENCY,
+    name: asText(r.name) ?? '',
+    currency: asText(r.currency) ?? CURRENCY,
     price,
     priceMax: priceMax !== null && priceMax > price ? priceMax : null,
     priceBeforeDiscount: before !== null && before > price ? before : null,
     priceWithVoucher: amount(r.priceWithVoucher),
-    rating: r.ratingStar || null,
-    sold: r.soldText ?? (r.sold ? String(r.sold) : null),
-    location: r.shopLocation || null,
+    rating: asNumber(r.ratingStar) || null,
+    sold: asText(r.soldText) ?? (r.sold ? String(r.sold) : null),
+    location: asText(r.shopLocation),
   };
 }
 
@@ -302,7 +309,7 @@ export function registerSearchTools(server: McpServer): void {
         const data = await shopeeCapture<SearchItemsResponse>(searchUrl, 'search/search_items');
 
         const items = flattenSearchItems(data.items);
-        const totalCount = data.total_count ?? 0;
+        const totalCount = asNumber(data.total_count) ?? 0;
         const filtered = Object.values(filters).some((v) => v !== undefined);
         return {
           text: items.length

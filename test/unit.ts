@@ -43,6 +43,7 @@ import {
   pickModel,
   findCartItem,
   findControl,
+  formatAdded,
   lineUpdates,
   rowOf,
 } from '../src/tools/cart.js';
@@ -117,7 +118,8 @@ import type { CartItem } from '../src/tools/cart.js';
 // The anti-bot pause is module state; one test tripping it must not block the next.
 afterEach(resetCooldown);
 import { cached } from '../src/utils/cache.js';
-import { regionFor, clickButton, exactly } from '../src/browser/session.js';
+import { regionFor, localeFrom, clickButton, exactly } from '../src/browser/session.js';
+import type { ButtonPattern } from '../src/browser/session.js';
 import { idleMsFrom, idleTimer } from '../src/browser/idle.js';
 import type { Page } from 'playwright-core';
 import type {
@@ -522,6 +524,21 @@ test('cached: a failure is not remembered', async () => {
 });
 
 // ─── regionFor (locale/timezone by domain) ──────────────────────────────────
+
+test('localeFrom: an invalid SHOPEE_LOCALE falls back, so counts still format', () => {
+  assert.equal(localeFrom('en-MY', 'id-ID'), 'en-MY');
+  assert.equal(localeFrom(undefined, 'id-ID'), 'id-ID');
+  assert.equal(localeFrom('  ', 'id-ID'), 'id-ID');
+  const stderr = mock.method(process.stderr, 'write', () => true);
+  try {
+    // "id_ID" is how many systems spell it; Intl rejects the underscore.
+    assert.equal(localeFrom('id_ID', 'id-ID'), 'id-ID');
+    assert.equal((1234).toLocaleString(localeFrom('not a locale', 'en-MY')), '1,234');
+    assert.equal(stderr.mock.callCount(), 2, 'says why the setting was ignored');
+  } finally {
+    stderr.mock.restore();
+  }
+});
 
 test('regionFor: .id domains get Indonesian locale/timezone/currency', () => {
   assert.deepEqual(regionFor('shopee.co.id'), {
@@ -1069,6 +1086,25 @@ test('pickModel: refuses an ambiguous, unknown or sold-out variant', () => {
   assert.throws(() => pickModel(item, '8'), /out of stock/);
 });
 
+test('formatAdded: reports the add even when Shopee left the price block out', () => {
+  // This runs after the item is in the cart; a throw here would invite a
+  // retry that adds it a second time.
+  const item = { title: 'Kabel USB-C', currency: 'IDR' } as PdpItem;
+  const bare = formatAdded({ item } as PdpResponse['data'], undefined, 2, 'https://x/p', null);
+  assert.ok(bare.startsWith('✅ Added to your Shopee cart.\n📦 Kabel USB-C\n🔢 Quantity: 2\n'));
+
+  const model = { model_id: 8, name: '2m', price: 2500000000 } as PdpModel;
+  const sent = formatAdded(
+    { item } as PdpResponse['data'],
+    model,
+    1,
+    'https://x/p',
+    '{"modelid":9}',
+  );
+  assert.ok(sent.includes('📦 Kabel USB-C (2m)\n🔢 Quantity: 1 × Rp25.000'));
+  assert.ok(sent.endsWith('⚠️ Shopee recorded model_id 9, not 8. Check your cart.'));
+});
+
 // clickButton's matcher runs in the page; here it runs against a stand-in DOM.
 function fakeButton(text: string, attrs: Record<string, string> = {}, disabled = false) {
   return {
@@ -1081,7 +1117,7 @@ function fakeButton(text: string, attrs: Record<string, string> = {}, disabled =
     },
   };
 }
-async function clickIn(buttons: ReturnType<typeof fakeButton>[], pattern: string) {
+async function clickIn(buttons: ReturnType<typeof fakeButton>[], pattern: ButtonPattern) {
   const g = globalThis as { document?: unknown };
   g.document = { querySelectorAll: () => buttons };
   const page = { evaluate: (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg) };
@@ -1107,6 +1143,15 @@ test('clickButton: an exact label does not match a longer or regex-like one', as
   assert.deepEqual([large.clicks, l.clicks], [0, 1]);
   assert.equal(await clickIn([l], exactly('L (Large)')), false);
   assert.equal(await clickIn([large], exactly('L (Large)')), true);
+});
+
+test('clickButton: an exact label keeps its case, since "M" and "m" can be two options', async () => {
+  const upper = fakeButton('M');
+  const lower = fakeButton('m');
+  assert.equal(await clickIn([upper, lower], exactly('m')), true);
+  assert.deepEqual([upper.clicks, lower.clicks], [0, 1]);
+  assert.equal(await clickIn([upper], exactly('m')), false);
+  assert.equal(await clickIn([upper], exactly('S', 'M')), true);
 });
 
 test('clickButton: leaves a disabled or missing button alone', async () => {
@@ -1798,6 +1843,41 @@ test('summarizeProduct: prices in whole units, with the voucher kept apart', () 
     [4.87, 1234, '1,2rb', 120, 'new', 'ProtoArc Official', true, 9000],
   );
   assert.equal(p.url.endsWith('/product/78730497/47060432055'), true);
+});
+
+test('structured output survives Shopee sending a field as another type', () => {
+  // Shopee's payloads carry no contract: a count shown as text today can be a
+  // number tomorrow. The output schema is enforced, so each field is read as
+  // the type the schema promises.
+  const odd = structuredClone(mousePdp) as unknown as Record<string, Record<string, unknown>>;
+  odd.product_review.sold_count_display = 1200;
+  odd.product_review.total_rating_count = '1234';
+  odd.item.brand = 77;
+  odd.item.item_rating = { rating_star: '4.87' };
+  odd.item.stock = '120';
+  odd.item.currency = null;
+  odd.item.categories = [{ display_name: 5 }, { display_name: null }];
+  const p = summarizeProduct(odd as unknown as typeof mousePdp);
+  assert.deepEqual(z.object(productShape).parse(p), p);
+  assert.deepEqual(
+    [p.sold, p.ratingCount, p.brand, p.rating, p.stock, p.categories],
+    ['1200', 1234, '77', 4.87, 120, ['5']],
+  );
+
+  const card = resultData({
+    itemid: 3,
+    shopid: 4,
+    name: 'Mouse',
+    price: '30492000000',
+    ratingStar: '4.5',
+    soldText: 10000,
+    shopLocation: 0,
+  } as unknown as Parameters<typeof resultData>[0]);
+  assert.deepEqual(z.object(searchShape).shape.results.element.parse(card), card);
+  assert.deepEqual(
+    [card.price, card.rating, card.sold, card.location],
+    [304920, 4.5, '10000', '0'],
+  );
 });
 
 test('summarizeProduct: a variant price range, and blanks as null', () => {

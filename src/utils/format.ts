@@ -25,9 +25,28 @@ const CURRENCY_FORMATS: Record<string, CurrencyFormat> = {
   BRL: { symbol: 'R$', locale: 'pt-BR', decimals: 2 },
 };
 
+// Shopee's payloads are typed by observation, not by contract. Structured
+// output is validated against a schema, so a field that arrives as another
+// type (a count as a number where it used to be text) would fail the whole
+// call. These read a field as the type the schema promises.
+
+/** A Shopee field as text; null when it is absent or blank. */
+export const asText = (v: unknown): string | null =>
+  v === null || v === undefined || String(v).trim() === '' || typeof v === 'object'
+    ? null
+    : String(v);
+
+/** A Shopee field as a number; null when it is absent or not numeric. */
+export function asNumber(v: unknown): number | null {
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
+}
+
 /** A raw Shopee price in whole currency units; null where Shopee sends -1 or nothing. */
-export const amount = (raw: number | null | undefined): number | null =>
-  typeof raw === 'number' && raw >= 0 ? raw / 100000 : null;
+export function amount(raw: unknown): number | null {
+  const n = asNumber(raw);
+  return n !== null && n >= 0 ? n / 100000 : null;
+}
 
 /** Render a raw Shopee price (real amount × 100000) for display. */
 export function formatPrice(raw: number, currency = 'IDR'): string {

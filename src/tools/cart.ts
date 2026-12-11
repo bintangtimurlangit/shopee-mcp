@@ -157,6 +157,35 @@ export function pickModel(item: PdpItem, modelId?: string): PdpModel | undefined
 }
 
 /**
+ * What add_to_cart reports once Shopee has confirmed the add. It runs after the
+ * item is in the cart, so it must not throw on a field Shopee left out: a failed
+ * call here would be retried and add the item twice.
+ */
+export function formatAdded(
+  data: PdpResponse['data'],
+  model: PdpModel | undefined,
+  quantity: number,
+  productUrl: string,
+  sentBody: string | null,
+): string {
+  const item = data?.item;
+  // Belt and braces: confirm the page sent the variant we meant.
+  const sentModel = /"modelid":(\d+)/.exec(sentBody ?? '')?.[1];
+  const price = model?.price ?? data?.product_price?.price?.single_value;
+  return [
+    '✅ Added to your Shopee cart.',
+    `📦 ${item?.title ?? 'Item'}${model?.name ? ` (${model.name})` : ''}`,
+    `🔢 Quantity: ${quantity}${price !== undefined ? ` × ${formatPrice(price, item?.currency || CURRENCY)}` : ''}`,
+    `🔗 ${productUrl}`,
+    '',
+    'No checkout or payment was performed.',
+    ...(model && sentModel && sentModel !== String(model.model_id)
+      ? [`⚠️ Shopee recorded model_id ${sentModel}, not ${model.model_id}. Check your cart.`]
+      : []),
+  ].join('\n');
+}
+
+/**
  * Add one product to the cart through the product page's own buy box: one page
  * load, then select the variant, set the quantity and click "Add to Cart" — and
  * only that; the solid "Buy Now" button, which heads into checkout, is never a
@@ -210,22 +239,7 @@ async function addToCart(ids: ProductIds, modelId: string | undefined, quantity:
         );
       }
 
-      // Belt and braces: confirm the page sent the variant we meant.
-      const sentModel = /"modelid":(\d+)/.exec(added.request().postData() ?? '')?.[1];
-      const variantNote =
-        model && sentModel && sentModel !== String(model.model_id)
-          ? `\n⚠️ Shopee recorded model_id ${sentModel}, not ${model.model_id}. Check your cart.`
-          : '';
-      const price = model?.price ?? data.data?.product_price.price.single_value;
-      summary =
-        [
-          '✅ Added to your Shopee cart.',
-          `📦 ${item.title}${model?.name ? ` (${model.name})` : ''}`,
-          `🔢 Quantity: ${quantity}${price !== undefined ? ` × ${formatPrice(price, item.currency || CURRENCY)}` : ''}`,
-          `🔗 ${productUrl}`,
-          '',
-          'No checkout or payment was performed.',
-        ].join('\n') + variantNote;
+      summary = formatAdded(data.data, model, quantity, productUrl, added.request().postData());
     },
   });
   return summary;

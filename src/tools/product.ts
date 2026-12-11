@@ -4,7 +4,15 @@ import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
-import { amount, formatCount, formatPrice, formatPriceRange, truncate } from '../utils/format.js';
+import {
+  amount,
+  asNumber,
+  asText,
+  formatCount,
+  formatPrice,
+  formatPriceRange,
+  truncate,
+} from '../utils/format.js';
 import { shopBadges } from './shop.js';
 import { READ_ONLY, parseProductRef, productArgs, requireProductIds, tool } from './shared.js';
 import type { ProductIds } from './shared.js';
@@ -149,33 +157,32 @@ export function summarizeProduct(data: NonNullable<PdpResponse['data']>): Produc
     shopId: String(item.shop_id),
     itemId: String(item.item_id),
     url: `${BASE_URL}/product/${item.shop_id}/${item.item_id}`,
-    title: item.title,
+    title: asText(item.title) ?? '',
     // Shopee omits the currency on some regions' responses; fall back to the
     // one implied by SHOPEE_DOMAIN rather than assuming Indonesia.
-    currency: item.currency || CURRENCY,
+    currency: asText(item.currency) ?? CURRENCY,
     price,
     priceMax: ranged ? amount(range_max) : null,
     priceBeforeDiscount: before !== null && before > price ? before : null,
     discountPercent:
       before !== null && before > price ? Math.round((1 - price / before) * 100) : null,
     priceWithVoucher: amount(voucher?.withVoucher),
-    voucherCode: voucher?.code ?? null,
-    rating: item.item_rating?.rating_star || null,
-    ratingCount: review?.total_rating_count ?? review?.cmt_count ?? null,
+    voucherCode: asText(voucher?.code),
+    rating: asNumber(item.item_rating?.rating_star) || null,
+    ratingCount: asNumber(review?.total_rating_count) ?? asNumber(review?.cmt_count),
     sold:
-      review?.sold_count_display ??
-      review?.historical_sold_display ??
-      review?.global_sold_display ??
-      null,
-    stock: item.stock ?? item.normal_stock ?? null,
-    brand: item.brand || null,
+      asText(review?.sold_count_display) ??
+      asText(review?.historical_sold_display) ??
+      asText(review?.global_sold_display),
+    stock: asNumber(item.stock) ?? asNumber(item.normal_stock),
+    brand: asText(item.brand),
     condition: item.condition === 1 ? 'new' : item.condition ? 'used' : 'unknown',
-    categories: (item.categories ?? []).map((c) => c.display_name),
+    categories: (item.categories ?? []).flatMap((c) => asText(c.display_name) ?? []),
     variantCount: optionTiers(item).length ? (item.models?.length ?? 0) : 0,
-    shopName: shop?.name ?? null,
-    shopRating: shop?.rating_star || null,
+    shopName: asText(shop?.name),
+    shopRating: asNumber(shop?.rating_star) || null,
     shopeeMall: Boolean(shop?.is_official_shop ?? item.is_official_shop),
-    shipsFrom: data.product_shipping?.shipping_fee_info?.ship_from_location ?? null,
+    shipsFrom: asText(data.product_shipping?.shipping_fee_info?.ship_from_location),
     shippingFee: fee ? (amount(fee.single_value) ?? amount(fee.range_min)) : null,
     freeShipping: Boolean(item.is_free_shipping),
   };

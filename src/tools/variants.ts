@@ -104,7 +104,7 @@ async function lookUpStock(
       data = await collectedJson<PdpResponse>(got, 'pdp/get_pc', 30000);
       const labels = stockLookupLabels(data?.data?.item, match).slice(0, MAX_STOCK_LOOKUPS);
       if (labels.length === 0) return;
-      if (!(await waitForButton(page, labels.map(exactly).join('|')))) {
+      if (!(await waitForButton(page, exactly(...labels)))) {
         debug('Variant options never rendered; skipping stock lookups');
         return;
       }
