@@ -6,7 +6,8 @@
  */
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { flattenSearchItems } from '../src/tools/search.js';
 import { formatPrice, formatCount, formatDateTime } from '../src/utils/format.js';
 import { priceText, specLines, shippingLines, sellerLines } from '../src/tools/product.js';
@@ -1374,5 +1375,42 @@ test('idleTimer: a failed call still counts as finished, and 0 never fires', asy
     assert.equal(idles, 1);
   } finally {
     mock.timers.reset();
+  }
+});
+
+// ─── server lifecycle ────────────────────────────────────────────────────────
+
+test('the server exits when the client closes its stdin', { timeout: 15000 }, async () => {
+  // The interval stands in for the open browser, which is what keeps a real
+  // server alive after its stdin ends.
+  const keepAlive = 'data:text/javascript,setInterval(()=>{},1e9)';
+  const server = spawn(
+    process.execPath,
+    ['--import', 'tsx', '--import', keepAlive, 'src/index.ts'],
+    {
+      // No login check at startup, so this never launches the browser.
+      env: { ...process.env, SHOPEE_ACCOUNT_TOOLS: 'off' },
+      stdio: ['pipe', 'pipe', 'inherit'],
+    },
+  );
+  const exited = once(server, 'exit');
+  const init = {
+    jsonrpc: '2.0',
+    id: 1,
+    method: 'initialize',
+    params: {
+      protocolVersion: '2025-06-18',
+      capabilities: {},
+      clientInfo: { name: 't', version: '0' },
+    },
+  };
+  try {
+    server.stdin.write(JSON.stringify(init) + '\n');
+    await once(server.stdout, 'data');
+    server.stdin.end();
+    const [code] = (await exited) as [number | null];
+    assert.equal(code, 0);
+  } finally {
+    server.kill('SIGKILL');
   }
 });

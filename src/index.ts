@@ -60,12 +60,11 @@ async function main() {
   }
 }
 
-// Tidy up the browser on shutdown.
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-  process.on(sig, () => {
-    void closeContext().finally(() => process.exit(0));
-  });
-}
+// Tidy up the browser on shutdown. A client that quits closes our stdin and
+// often sends no signal; without this the open browser keeps the server alive.
+const shutdown = (): void => void closeContext().finally(() => process.exit(0));
+for (const event of ['SIGINT', 'SIGTERM'] as const) process.once(event, shutdown);
+for (const event of ['end', 'close'] as const) process.stdin.once(event, shutdown);
 
 main().catch((err) => {
   process.stderr.write(`[shopee-mcp] Fatal error: ${err}\n`);
