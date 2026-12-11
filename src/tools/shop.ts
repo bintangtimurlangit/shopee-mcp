@@ -1,7 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
-import { BASE_URL, captureJson } from '../browser/session.js';
+import { BASE_URL } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { ToolError, truncate } from '../utils/errors.js';
 import { flattenSearchItems, formatResultList } from './search.js';
@@ -95,10 +95,7 @@ export function registerShopTools(server: McpServer): void {
         const data = await shopeeCapture<ShopBaseResponse>(
           shopeeUrl(path),
           'shop/get_shop_base_v2',
-          undefined,
-          false,
-          captureJson,
-          async () => true,
+          { checkLogin: async () => true },
         );
         if (!data.data?.shopid) {
           throw new ToolError('Could not read shop data. Check the shopId or username.');

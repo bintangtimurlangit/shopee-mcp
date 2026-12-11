@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { ShopeeAPIError, requireLogin, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, TIMEZONE, captureAll, waitForCollected } from '../browser/session.js';
+import { ShopeeAPIError, collectedJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { BASE_URL, CURRENCY, TIMEZONE, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { formatPrice } from '../utils/price.js';
@@ -68,9 +68,8 @@ export function registerFlashSaleTools(server: McpServer): void {
     },
     ({ limit }) =>
       cached(['flash', limit], async () => {
-        await requireLogin();
         // The page fetches deals in batches of ~16 as they scroll into view.
-        const collected = await captureAll(shopeeUrl('/flash_sale'), {
+        const collected = await shopeeCaptureAll(shopeeUrl('/flash_sale'), {
           apiMatches: [SESSIONS_API, ITEMS_API],
           interact: async (page, got) => {
             await waitForCollected(
@@ -83,14 +82,11 @@ export function registerFlashSaleTools(server: McpServer): void {
         });
 
         const sessions =
-          (collected.find((c) => c.url.includes(SESSIONS_API))?.json as SessionsPayload | undefined)
-            ?.data?.sessions ?? [];
+          (await collectedJson<SessionsPayload>(collected, SESSIONS_API))?.data?.sessions ?? [];
         const items = collectFlashItems(collected);
         if (items.length === 0) {
           throw new ShopeeAPIError(
             'No flash-sale deals loaded. There may be no active session, or retry — Shopee lazy-loads them.',
-            undefined,
-            ITEMS_API,
           );
         }
 

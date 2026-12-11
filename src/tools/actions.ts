@@ -10,8 +10,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
-import { requireLogin, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, captureAll, waitForCollected } from '../browser/session.js';
+import { shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { BASE_URL, CURRENCY, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { ToolError } from '../utils/errors.js';
@@ -108,12 +108,10 @@ export function registerActionTools(server: McpServer): void {
       async ({ like, ...product }) => {
         const ids = requireProductIds(product);
 
-        await requireLogin();
-
         let already: boolean | undefined;
         let clicked = false;
         const action = like ? 'pages/like_items' : 'pages/unlike_items';
-        const got = await captureAll(shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`), {
+        const got = await shopeeCaptureAll(shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`), {
           apiMatches: ['pdp/get_pc', action],
           interact: async (page, c) => {
             if (!(await waitForCollected(c, (x) => !!find(x, 'pdp/get_pc'), 30000))) return;
@@ -164,12 +162,11 @@ export function registerActionTools(server: McpServer): void {
         annotations: WRITE,
       },
       async ({ shopId, follow }) => {
-        await requireLogin();
         let already: boolean | undefined;
         let name = `shop ${shopId}`;
         let clicked = false;
         const action = follow ? 'shop/follow' : 'shop/unfollow';
-        const got = await captureAll(shopeeUrl(`/shop/${shopId}`), {
+        const got = await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
           apiMatches: ['shop/get_shop_base_v2', action],
           interact: async (page, c) => {
             if (!(await waitForCollected(c, (x) => !!find(x, 'get_shop_base_v2'), 30000))) return;
@@ -217,8 +214,7 @@ export function registerActionTools(server: McpServer): void {
         annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
       },
       async ({ shopId }) => {
-        await requireLogin();
-        const got = await captureAll(shopeeUrl(`/shop/${shopId}`), {
+        const got = await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
           apiMatches: ['shop/get_shop_tab'],
           interact: async (_page, c) => {
             await waitForCollected(c, (x) => x.length > 0, 30000);
@@ -246,10 +242,9 @@ export function registerActionTools(server: McpServer): void {
         annotations: { ...WRITE, idempotentHint: true },
       },
       async ({ shopId, voucherCode }) => {
-        await requireLogin();
         let outcome: string | undefined;
         let target: ShopVoucher | undefined;
-        const got = await captureAll(shopeeUrl(`/shop/${shopId}`), {
+        const got = await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
           apiMatches: ['shop/get_shop_tab', 'voucher_wallet/save_voucher'],
           interact: async (page, c) => {
             if (!(await waitForCollected(c, (x) => !!find(x, 'get_shop_tab'), 30000))) {

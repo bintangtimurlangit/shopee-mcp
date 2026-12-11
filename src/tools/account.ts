@@ -7,8 +7,14 @@
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { ShopeeAPIError, requireLogin, shopeeCapture, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, TIMEZONE, captureAll, waitForCollected } from '../browser/session.js';
+import {
+  ShopeeAPIError,
+  collectedJson,
+  shopeeCapture,
+  shopeeCaptureAll,
+  shopeeUrl,
+} from '../api/client.js';
+import { BASE_URL, CURRENCY, TIMEZONE, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { ToolError, truncate } from '../utils/errors.js';
@@ -321,7 +327,6 @@ export function registerAccountTools(server: McpServer): void {
         annotations: READ,
       },
       async ({ status, limit }) => {
-        await requireLogin();
         const isOrderList = (c: CollectedResponse): boolean =>
           c.url.includes('order/get_order_list') ||
           c.url.includes('order/get_all_order_and_checkout_list');
@@ -338,7 +343,7 @@ export function registerAccountTools(server: McpServer): void {
           return lists.length > 0 && n === 0;
         };
         // Orders load 5 at a time as the list scrolls.
-        const collected = await captureAll(
+        const collected = await shopeeCaptureAll(
           shopeeUrl(`/user/purchase/?type=${ORDER_TABS[status]}`),
           {
             apiMatches: ['order/get_order_list', 'order/get_all_order_and_checkout_list'],
@@ -429,32 +434,29 @@ export function registerAccountTools(server: McpServer): void {
         annotations: READ,
       },
       async () => {
-        await requireLogin();
-        const got = await captureAll(shopeeUrl('/user/coin'), {
+        const got = await shopeeCaptureAll(shopeeUrl('/user/coin'), {
           apiMatches: ['coin/get_user_coins_summary', 'coin/get_user_coin_transaction_list'],
           interact: async (_page, c) => {
             await waitForCollected(c, (x) => x.length >= 2, 20000);
           },
         });
-        const summary = got.find((c) => c.url.includes('get_user_coins_summary'))?.json as
-          | { data?: { coin_info?: { available_amount?: number; fe_available_amount?: number } } }
-          | undefined;
+        const summary = await collectedJson<{
+          data?: { coin_info?: { available_amount?: number; fe_available_amount?: number } };
+        }>(got, 'get_user_coins_summary');
         if (!summary)
           throw new ShopeeAPIError('Your coin balance did not load. Retry in a moment.');
         const tx =
           (
-            got.find((c) => c.url.includes('get_user_coin_transaction_list'))?.json as
-              | {
-                  data?: {
-                    coin_transactions?: Array<{
-                      ctime?: number;
-                      amount?: number;
-                      name?: string;
-                      reason?: string;
-                    }> | null;
-                  };
-                }
-              | undefined
+            await collectedJson<{
+              data?: {
+                coin_transactions?: Array<{
+                  ctime?: number;
+                  amount?: number;
+                  name?: string;
+                  reason?: string;
+                }> | null;
+              };
+            }>(got, 'get_user_coin_transaction_list')
           )?.data?.coin_transactions ?? [];
         // `fe_available_amount` is the display value; fall back to the raw field,
         // which (like prices) is assumed to be ×100000.
@@ -494,12 +496,11 @@ export function registerAccountTools(server: McpServer): void {
         annotations: READ,
       },
       async ({ category, limit }) => {
-        await requireLogin();
         const tab = NOTIFICATION_TABS[category];
         const isTab = (c: CollectedResponse): boolean =>
           c.url.includes('notification/get_notifications') &&
           c.url.includes(`action_cate=${tab.cate}`);
-        const got = await captureAll(shopeeUrl(`/user/notifications/${tab.path}`), {
+        const got = await shopeeCaptureAll(shopeeUrl(`/user/notifications/${tab.path}`), {
           apiMatches: ['notification/get_notifications'],
           interact: async (_page, c) => {
             await waitForCollected(c, (x) => x.some(isTab), 20000);

@@ -9,8 +9,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
-import { requireLogin, shopeeCapture, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, captureAll, waitForCollected, withPage } from '../browser/session.js';
+import { shopeeCapture, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { BASE_URL, CURRENCY, waitForCollected, withPage } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { ToolError } from '../utils/errors.js';
@@ -424,12 +424,11 @@ export function registerCartTools(server: McpServer): void {
         },
       },
       async ({ itemId, modelId, quantity }) => {
-        await requireLogin();
         let outcome: string | undefined;
         let line: CartItem | undefined;
         let applied = 0;
 
-        await captureAll(shopeeUrl('/cart'), {
+        await shopeeCaptureAll(shopeeUrl('/cart'), {
           apiMatches: ['cart/get', 'cart/update'],
           interact: async (page, got) => {
             const loaded = await waitForCollected(

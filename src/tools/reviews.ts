@@ -1,8 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
-import { ShopeeAPIError, requireLogin, shopeeUrl } from '../api/client.js';
-import { BASE_URL, captureAll, waitForCollected } from '../browser/session.js';
+import { ShopeeAPIError, checkShopeeJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { BASE_URL, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { ToolError, truncate } from '../utils/errors.js';
@@ -118,11 +118,10 @@ export function registerReviewTools(server: McpServer): void {
     async ({ filter, page, ...product }) => {
       const ids = requireProductIds(product);
       return cached(['reviews', ids.shopId, ids.itemId, filter, page], async () => {
-        await requireLogin();
         let reachedPage = 1;
         let filterMissing = false;
         const pageUrl = shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`);
-        const collected = await captureAll(pageUrl, {
+        const collected = await shopeeCaptureAll(pageUrl, {
           apiMatches: [RATINGS_API],
           interact: async (p, got) => {
             const count = (): number => got.filter(isRatings).length;
@@ -169,18 +168,9 @@ export function registerReviewTools(server: McpServer): void {
         if (!last) {
           throw new ShopeeAPIError(
             'Reviews never loaded on the product page. Check the IDs, or retry — Shopee lazy-loads them.',
-            undefined,
-            RATINGS_API,
           );
         }
-        if (last.error) {
-          throw new ShopeeAPIError(
-            `Shopee API error ${last.error}${last.error_msg ? `: ${last.error_msg}` : ''}`,
-            200,
-            RATINGS_API,
-            last.error,
-          );
-        }
+        await checkShopeeJson(last, RATINGS_API);
 
         const ratings = last.data?.ratings ?? [];
         const summary = last.data?.item_rating_summary;

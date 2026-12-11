@@ -34,7 +34,14 @@ import {
 } from '../src/account-mode.js';
 import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { buildVariantRows, stockLookupLabels } from '../src/tools/variants.js';
-import { shopeeCapture, requireLogin, ShopeeAuthRequiredError } from '../src/api/client.js';
+import {
+  shopeeCapture,
+  checkShopeeJson,
+  collectedJson,
+  requireLogin,
+  ShopeeAPIError,
+  ShopeeAuthRequiredError,
+} from '../src/api/client.js';
 import { cached } from '../src/utils/cache.js';
 import { regionFor } from '../src/browser/session.js';
 import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/api/types.js';
@@ -505,14 +512,10 @@ test('shopeeCapture: recovers from a single timeout via retry, no auth error', a
     if (calls === 1) throw new Error('Timeout 30000ms exceeded');
     return { error: 0, items: [] };
   };
-  const result = await shopeeCapture(
-    'https://x',
-    'search/search_items',
-    undefined,
-    false,
-    flakyCapture,
-    loggedIn,
-  );
+  const result = await shopeeCapture('https://x', 'search/search_items', {
+    capture: flakyCapture,
+    checkLogin: loggedIn,
+  });
   assert.equal(calls, 2);
   assert.deepEqual(result, { error: 0, items: [] });
 });
@@ -525,7 +528,10 @@ test('shopeeCapture: reports auth-required only after a second consecutive timeo
   };
   await assert.rejects(
     () =>
-      shopeeCapture('https://x', 'search/search_items', undefined, false, alwaysTimesOut, loggedIn),
+      shopeeCapture('https://x', 'search/search_items', {
+        capture: alwaysTimesOut,
+        checkLogin: loggedIn,
+      }),
     ShopeeAuthRequiredError,
   );
   assert.equal(calls, 2);
@@ -540,7 +546,7 @@ test('shopeeCapture: signed out fails fast, without spending the capture budget'
     return { error: 0 };
   };
   await assert.rejects(
-    () => shopeeCapture('https://x', 'search/search_items', undefined, false, capture, loggedOut),
+    () => shopeeCapture('https://x', 'search/search_items', { capture, checkLogin: loggedOut }),
     ShopeeAuthRequiredError,
   );
   assert.equal(calls, 0);
@@ -557,10 +563,50 @@ test('shopeeCapture: a session that lapses mid-request skips the retry', async (
   const lapses = async () => ++checks === 1;
   await assert.rejects(
     () =>
-      shopeeCapture('https://x', 'search/search_items', undefined, false, alwaysTimesOut, lapses),
+      shopeeCapture('https://x', 'search/search_items', {
+        capture: alwaysTimesOut,
+        checkLogin: lapses,
+      }),
     ShopeeAuthRequiredError,
   );
   assert.equal(calls, 1, 'should not retry once the session is gone');
+});
+
+test('shopeeCapture: a Shopee error envelope is an API error, not retried', async () => {
+  let calls = 0;
+  const notFound = async () => {
+    calls++;
+    return { error: 266900002, error_msg: 'item not found' };
+  };
+  await assert.rejects(
+    () => shopeeCapture('https://x', 'pdp/get_pc', { capture: notFound, checkLogin: loggedIn }),
+    (e: Error) => e instanceof ShopeeAPIError && /266900002: item not found/.test(e.message),
+  );
+  assert.equal(calls, 1);
+});
+
+test('checkShopeeJson: the anti-bot code means "log in" only when signed out', async () => {
+  await checkShopeeJson({ error: 0 }, 'x', loggedOut);
+  await checkShopeeJson(null, 'x', loggedOut);
+  await assert.rejects(
+    () => checkShopeeJson({ error: 90309999 }, 'x', loggedOut),
+    ShopeeAuthRequiredError,
+  );
+  // Signed in, the gate wants a captcha: a login prompt would send the user in a circle.
+  await assert.rejects(
+    () => checkShopeeJson({ error: 90309999 }, 'x', loggedIn),
+    (e: Error) => !(e instanceof ShopeeAuthRequiredError) && /captcha/i.test(e.message),
+  );
+});
+
+test('collectedJson: finds a collected response and applies the same error check', async () => {
+  const got = [
+    { url: 'https://x/api/v4/pdp/get_pc?a=1', postData: '', json: { data: 1 } },
+    { url: 'https://x/api/v4/cart/get', postData: '', json: { error: 5, error_msg: 'nope' } },
+  ];
+  assert.deepEqual(await collectedJson(got, 'pdp/get_pc'), { data: 1 });
+  assert.equal(await collectedJson(got, 'shop/get_shop_tab'), undefined);
+  await assert.rejects(() => collectedJson(got, 'cart/get'), /Shopee API error 5: nope/);
 });
 
 // ─── search filters ──────────────────────────────────────────────────────────
