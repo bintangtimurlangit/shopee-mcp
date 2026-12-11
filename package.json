@@ -17,16 +17,16 @@
   },
   "homepage": "https://github.com/bintangtimurlangit/shopee-mcp#readme",
   "bin": {
-    "shopee-mcp": "build/index.js",
-    "shopee-mcp-login": "build/login.js"
+    "shopee-mcp": "build/cli.js",
+    "shopee-mcp-login": "build/login-alias.js"
   },
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\"",
     "prebuild": "npm run clean",
     "build": "tsc",
-    "login": "tsx src/login.ts",
+    "login": "tsx src/cli.ts login",
     "dev": "tsx watch src/index.ts",
-    "start": "node build/index.js",
+    "start": "node build/cli.js",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
