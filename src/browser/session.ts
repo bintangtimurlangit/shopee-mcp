@@ -386,15 +386,24 @@ export function isLoggedIn(): Promise<boolean> {
   });
 }
 
-/** Cleanly close the browser (on shutdown, after login, when idle). The next call relaunches it. */
+/**
+ * Cleanly close the browser (on shutdown, after login, when idle). The next call
+ * relaunches it. Resolves once this close and any close still running are done,
+ * so a second caller never returns ahead of the first.
+ */
 export function closeContext(): Promise<void> {
   const launched = contextPromise;
   // Cleared before the first await, so a call arriving mid-close waits for the
   // close and relaunches instead of picking up a context that is going away.
   contextPromise = null;
   pinned = false;
+  const earlier = closing;
   const closed = (async () => {
-    await (await launched)?.close();
+    try {
+      await (await launched)?.close();
+    } finally {
+      await earlier;
+    }
   })();
   closing = closed.catch(() => {});
   return closed;

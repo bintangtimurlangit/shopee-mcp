@@ -1509,6 +1509,52 @@ test('the server exits when the client closes its stdin', { timeout: 15000 }, as
   }
 });
 
+test('quitting waits for the browser to finish closing', { timeout: 15000 }, async () => {
+  // A stand-in browser whose close takes a moment, as Chromium's does while it
+  // flushes cookies. stdin emits `end` and then `close`; the second event must
+  // not cut the first one's close short.
+  const browser = `
+    export const launchPersistentContext = async () => {
+      process.stderr.write('browser launched\\n');
+      return {
+        on() { return this; },
+        cookies: async () => [],
+        pages: () => [],
+        close: () => new Promise((done) => setTimeout(() => {
+          process.stderr.write('browser closed\\n');
+          done();
+        }, 300)),
+      };
+    };`;
+  const hooks = `
+    const stub = 'data:text/javascript,' + encodeURIComponent(${JSON.stringify(browser)});
+    export const resolve = (specifier, context, next) =>
+      specifier === 'cloakbrowser' ? { url: stub, shortCircuit: true } : next(specifier, context);`;
+  const useStub =
+    'data:text/javascript,' +
+    encodeURIComponent(
+      `import { register } from 'node:module';
+       register('data:text/javascript,' + encodeURIComponent(${JSON.stringify(hooks)}));`,
+    );
+  const server = spawn(process.execPath, ['--import', 'tsx', '--import', useStub, 'src/index.ts'], {
+    // The login check at startup is what launches the browser here.
+    env: { ...process.env, SHOPEE_ACCOUNT_TOOLS: 'auto', SHOPEE_BROWSER_IDLE_MS: '0' },
+    stdio: ['pipe', 'ignore', 'pipe'],
+  });
+  let stderr = '';
+  server.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+  const exited = once(server, 'exit');
+  try {
+    while (!stderr.includes('browser launched')) await once(server.stderr, 'data');
+    server.stdin.end();
+    const [code] = (await exited) as [number | null];
+    assert.equal(code, 0);
+    assert.ok(stderr.includes('browser closed'), 'exited before the browser had closed');
+  } finally {
+    server.kill('SIGKILL');
+  }
+});
+
 // ─── backing off ─────────────────────────────────────────────────────────────
 
 test('cooldownMsFrom: three minutes by default, 0 disables', () => {
