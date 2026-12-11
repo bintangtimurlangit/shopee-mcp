@@ -26,6 +26,10 @@ const pkg = JSON.parse(readFileSync(join(__dirname, '../package.json'), 'utf-8')
 };
 
 async function main() {
+  // stdout carries the MCP protocol. cloakbrowser reports its first-run binary
+  // download with console.log, which would corrupt it, so send that to stderr.
+  console.log = console.error;
+
   const server = new McpServer({
     name: 'shopee-mcp',
     version: pkg.version,
