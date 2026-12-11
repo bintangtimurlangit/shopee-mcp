@@ -1,6 +1,7 @@
 import { launchPersistentContext } from 'cloakbrowser';
 import os from 'node:os';
 import path from 'node:path';
+import { idleMsFrom, idleTimer } from './idle.js';
 import type { BrowserContext, Page, Response } from 'playwright-core';
 
 // ─── Configuration ────────────────────────────────────────────────────────────
@@ -79,6 +80,19 @@ export function debug(msg: string): void {
 // app fires (see captureJson).
 
 let contextPromise: Promise<BrowserContext> | null = null;
+// A close in progress. The profile directory is locked until it finishes, so a
+// relaunch has to wait for it.
+let closing: Promise<unknown> = Promise.resolve();
+// A login flow owns the window (see getContext); the idle close leaves it alone.
+let pinned = false;
+
+const IDLE_MS = idleMsFrom(process.env.SHOPEE_BROWSER_IDLE_MS);
+/** Wrap anything that uses the browser: it is closed after IDLE_MS without any. */
+const trackActivity = idleTimer(IDLE_MS, () => {
+  if (pinned || !contextPromise) return;
+  debug(`Browser idle for ${IDLE_MS}ms; closing it until the next call`);
+  void closeContext().catch(() => {});
+});
 
 async function createContext(headless: boolean): Promise<BrowserContext> {
   debug(
@@ -100,23 +114,29 @@ async function createContext(headless: boolean): Promise<BrowserContext> {
 
 /**
  * Get the shared browser context, launching it on first use.
- * `headless` overrides the env default (the login flow forces a visible window).
+ *
+ * Passing `headless` is what a login flow does to force a visible window. The
+ * person may take minutes to sign in, so it also holds the window open against
+ * the idle close until closeContext() is called.
  */
-export async function getContext(headless: boolean = HEADLESS): Promise<BrowserContext> {
+export async function getContext(headless?: boolean): Promise<BrowserContext> {
+  if (headless !== undefined) pinned = true;
+  await closing;
   if (!contextPromise) {
     // Forget a failed launch (profile locked by `npm run login`, no licence key)
     // and a closed window, so the next call relaunches instead of replaying the
     // same error until the server restarts.
-    const forget = (): void => {
-      contextPromise = null;
-    };
-    contextPromise = createContext(headless).then(
+    const launch = createContext(headless ?? HEADLESS).then(
       (ctx) => ctx.on('close', forget),
       (err: unknown) => {
         forget();
         throw err;
       },
     );
+    function forget(): void {
+      if (contextPromise === launch) contextPromise = null;
+    }
+    contextPromise = launch;
   }
   return contextPromise;
 }
@@ -139,7 +159,7 @@ let lock: Promise<unknown> = Promise.resolve();
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = lock.then(fn, fn);
   lock = run.catch(() => {});
-  return run;
+  return trackActivity(() => run);
 }
 
 export interface CaptureOptions {
@@ -344,20 +364,27 @@ export async function clickForResponse(
 }
 
 /** Best-effort check that the saved profile is logged in. */
-export async function isLoggedIn(): Promise<boolean> {
-  const ctx = await getContext();
-  const cookies = await ctx.cookies(BASE_URL);
-  // SPC_U (user id) is set only once sign-in completes, and persists. SPC_EC can
-  // appear mid-sign-in and is a session cookie, so it would report a login the
-  // saved profile does not have after a restart.
-  return cookies.some((c) => c.name === 'SPC_U' && c.value.length > 4);
+export function isLoggedIn(): Promise<boolean> {
+  return trackActivity(async () => {
+    const ctx = await getContext();
+    const cookies = await ctx.cookies(BASE_URL);
+    // SPC_U (user id) is set only once sign-in completes, and persists. SPC_EC can
+    // appear mid-sign-in and is a session cookie, so it would report a login the
+    // saved profile does not have after a restart.
+    return cookies.some((c) => c.name === 'SPC_U' && c.value.length > 4);
+  });
 }
 
-/** Cleanly close the browser (used on shutdown / after login). */
-export async function closeContext(): Promise<void> {
-  if (contextPromise) {
-    const ctx = await contextPromise;
-    await ctx.close();
-    contextPromise = null;
-  }
+/** Cleanly close the browser (on shutdown, after login, when idle). The next call relaunches it. */
+export function closeContext(): Promise<void> {
+  const launched = contextPromise;
+  // Cleared before the first await, so a call arriving mid-close waits for the
+  // close and relaunches instead of picking up a context that is going away.
+  contextPromise = null;
+  pinned = false;
+  const closed = (async () => {
+    await (await launched)?.close();
+  })();
+  closing = closed.catch(() => {});
+  return closed;
 }

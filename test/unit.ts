@@ -5,7 +5,7 @@
  * Run with: npm run test:unit
  */
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { mock, test } from 'node:test';
 import { execFileSync } from 'node:child_process';
 import { flattenSearchItems } from '../src/tools/search.js';
 import { formatPrice, formatCount, formatDateTime } from '../src/utils/format.js';
@@ -45,6 +45,7 @@ import {
 } from '../src/api/client.js';
 import { cached } from '../src/utils/cache.js';
 import { regionFor, clickButton, exactly } from '../src/browser/session.js';
+import { idleMsFrom, idleTimer } from '../src/browser/idle.js';
 import type { Page } from 'playwright-core';
 import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/api/types.js';
 
@@ -1317,4 +1318,61 @@ test('findCartItem: by item, by item+model, and ambiguous multi-variant lines', 
   assert.equal(ambiguous.item, undefined);
   assert.equal(ambiguous.matches.length, 2);
   assert.equal(findCartItem(blocks, '3').matches.length, 0);
+});
+
+// ─── idle browser close ──────────────────────────────────────────────────────
+
+test('idleMsFrom: five minutes by default, 0 turns it off', () => {
+  assert.equal(idleMsFrom(undefined), 300000);
+  assert.equal(idleMsFrom(''), 300000);
+  assert.equal(idleMsFrom('soon'), 300000);
+  assert.equal(idleMsFrom('-5'), 300000);
+  assert.equal(idleMsFrom('0'), 0);
+  assert.equal(idleMsFrom('60000'), 60000);
+});
+
+test('idleTimer: fires once the last call has been settled for the idle period', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let idles = 0;
+    const track = idleTimer(1000, () => idles++);
+
+    let finishSlow!: () => void;
+    const slow = track(() => new Promise<void>((resolve) => (finishSlow = resolve)));
+    await track(async () => {});
+    mock.timers.tick(5000);
+    assert.equal(idles, 0, 'never while a call is still in flight');
+
+    finishSlow();
+    await slow;
+    mock.timers.tick(999);
+    await track(async () => {});
+    mock.timers.tick(999);
+    assert.equal(idles, 0, 'a new call restarts the countdown');
+    mock.timers.tick(1);
+    assert.equal(idles, 1);
+  } finally {
+    mock.timers.reset();
+  }
+});
+
+test('idleTimer: a failed call still counts as finished, and 0 never fires', async () => {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try {
+    let idles = 0;
+    const track = idleTimer(1000, () => idles++);
+    await assert.rejects(
+      track(() => Promise.reject(new Error('boom'))),
+      /boom/,
+    );
+    mock.timers.tick(1000);
+    assert.equal(idles, 1);
+
+    const never = idleTimer(0, () => idles++);
+    await never(async () => {});
+    mock.timers.tick(10 ** 9);
+    assert.equal(idles, 1);
+  } finally {
+    mock.timers.reset();
+  }
 });
