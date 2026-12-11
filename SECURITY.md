@@ -2,30 +2,30 @@
 
 ## Supported versions
 
-Security fixes are applied to the **latest release** on the default branch when practical.
+Security fixes go into the latest release on the default branch when practical.
 
 ## Reporting a vulnerability
 
-Please **do not** open a public GitHub issue for undisclosed security problems.
+Please do not open a public GitHub issue for an undisclosed security problem.
 
-1. Use [GitHub private vulnerability reporting](https://github.com/bintangtimurlangit/shopee-mcp/security/advisories/new) if it is enabled for this repository, **or**
-2. Contact the maintainers via a private channel (e.g. email on your GitHub profile).
+1. Use [GitHub private vulnerability reporting](https://github.com/bintangtimurlangit/shopee-mcp/security/advisories/new) if it is enabled for this repository, or
+2. Contact the maintainers privately, for example through the email on their GitHub profile.
 
 Include:
 
-- A short description of the issue and its impact
-- Steps to reproduce (or a proof-of-concept), if safe to share
-- Affected versions or dependency versions, if known
+- A short description of the issue and its impact.
+- Steps to reproduce, or a proof of concept, if it is safe to share.
+- The affected versions or dependency versions, if you know them.
 
-We aim to acknowledge reports within a few days and coordinate disclosure after a fix is available.
+We aim to acknowledge a report within a few days, and to coordinate disclosure once a fix is available.
 
 ## Scope and credential handling
 
-This is a **local MCP server** that reads **public** Shopee product data through a **logged-in browser session** (Shopee blocks anonymous requests). Be aware:
+This is a local MCP server that reads Shopee through a signed-in browser session, because Shopee blocks anonymous requests. Keep these points in mind:
 
-- Your **session lives on your machine** under `~/.shopee-mcp/chrome-profile` (configurable via `SHOPEE_PROFILE_DIR`). Treat that directory like a password. It is never transmitted anywhere by this server, and the repo **gitignores** local profile/state.
-- **Signed out, the server is read-only** — public product, review, shop and flash-sale lookups; no account actions.
-- **Signed in, experimental account mode** also offers tools that read your own data (orders, cart, vouchers, coins, notifications) and that **modify your account**: add/update/remove cart items, like/unlike products, follow/unfollow shops, and claim shop vouchers. Nothing in this server checks out, pays, changes addresses, payment methods or passwords, or sends chat messages; order detail omits your address and phone number.
-- Set `SHOPEE_ACCOUNT_TOOLS=off` to keep a logged-in server read-only. Only use account mode with an MCP client you trust to ask before acting — write tools are annotated `readOnlyHint: false` so clients can prompt for them.
+- **Your session stays on your machine**, in `~/.shopee-mcp/chrome-profile` (or `SHOPEE_PROFILE_DIR`). Treat that folder like a password. The server never sends it anywhere, and the repo's `.gitignore` excludes local profile and state files.
+- **Signed out, the server is read-only.** It offers product, review, shop and flash-sale lookups, and no account tools.
+- **Signed in, the experimental account tools appear.** Some read your own orders, cart, vouchers, coins and notifications. Others change your account: they add, update and remove cart items, like and unlike products, follow and unfollow shops, and claim shop vouchers. `preview_checkout` ticks cart lines to read the checkout page's prices, then puts the ticks back. No tool places an order, pays, changes addresses, payment methods or passwords, or sends chat messages. Order detail leaves out your address and phone number, and the checkout preview reports no address, name, phone or payment method.
+- **Set `SHOPEE_ACCOUNT_TOOLS=off`** to keep a signed-in server read-only. Use the account tools only with an MCP client you trust to ask before it acts. Every tool that can change something is annotated `readOnlyHint: false`, so clients can ask you first.
 
-Issues in **Shopee's services**, **CloakBrowser**, or **upstream** dependencies (e.g. `@modelcontextprotocol/sdk`, `playwright`) should be reported to those projects when appropriate.
+Report problems in Shopee's services, CloakBrowser, or upstream dependencies such as `@modelcontextprotocol/sdk` and `playwright-core` to those projects.

@@ -4,9 +4,9 @@ Thanks for helping improve this MCP server.
 
 ## Prerequisites
 
-- [Node.js](https://nodejs.org/) **18+** (see `engines` in `package.json`)
-- Git
-- A display (or `xvfb`) — the server drives a **headed** browser.
+- [Node.js](https://nodejs.org/) 22.12 or newer (see `engines` in `package.json`).
+- Git.
+- A display, or `xvfb-run`, because the server drives a visible browser.
 
 ## Getting started
 
@@ -15,34 +15,36 @@ git clone https://github.com/bintangtimurlangit/shopee-mcp.git
 cd shopee-mcp
 npm install
 npm run build
-npm run login   # one-time: log into Shopee in the CloakBrowser window
+node build/cli.js install   # download the browser once
+npm run login               # sign in to Shopee once, in the browser window
 ```
 
 More detail: [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md).
 
 ## Workflow
 
-1. **Fork** the repository and create a **branch** from `main` (`feat/...`, `fix/...`, etc.).
-2. Make focused changes; match existing **style**, **types**, and **patterns** in the codebase.
-3. **Run checks** before opening a PR:
+1. Fork the repository and create a branch from `main`, named like `feat/...` or `fix/...`.
+2. Keep each change focused, and match the style, types and patterns around it.
+3. Run the checks before you open a pull request:
 
    ```bash
    npm run lint
    npm run format:check
    npm run typecheck
+   npm run test:unit
    npm run build
-   npm test          # live smoke test (needs a login + a display)
+   npm test          # live smoke test, needs a display and a Shopee login
    ```
 
-4. **Commit messages** follow [Conventional Commits](https://www.conventionalcommits.org/) (`feat(tools): ...`, `fix(browser): ...`, `docs: ...`). A `commit-msg` hook enforces this.
-5. Open a **pull request** with a clear description of what changed and why.
+4. Write commit messages as [Conventional Commits](https://www.conventionalcommits.org/), for example `feat(tools): ...`, `fix(browser): ...` or `docs: ...`. A `commit-msg` hook enforces this.
+5. Open a pull request that says what changed and why.
 
 ## What to contribute
 
-- Bug fixes with steps to reproduce when possible
-- Documentation improvements (`README.md`, `docs/`)
-- Features that fit the project's scope: **public** Shopee discovery via MCP — product search and detail. This is a read-only, discovery-only tool; seller/account features are intentionally out of scope.
+- Bug fixes, with steps to reproduce when you can.
+- Documentation fixes in `README.md` or `docs/`.
+- Features for buyers: finding and comparing products, shops and prices, and the experimental tools for a buyer's own account. Seller tools and anything that places an order or pays are out of scope.
 
 ## AI-assisted contributions
 
-If a change was produced or heavily guided by an **AI coding agent or assistant**, disclose that in the PR description and **name the model** (e.g. _Claude Opus 4.8_, _GPT-5_).
+If an AI coding agent or assistant produced or heavily guided a change, say so in the pull request and name the model (for example _Claude Opus 4.8_ or _GPT-5_).
