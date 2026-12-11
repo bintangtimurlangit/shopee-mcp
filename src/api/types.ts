@@ -19,13 +19,10 @@ export interface ItemBasic {
   stock: number;
   sold: number;
   historical_sold: number;
-  liked_count: number;
   discount?: string;
   item_rating: ItemRating;
   shop_location: string;
   is_official_shop: boolean;
-  shopee_verified: boolean;
-  image: string;
 }
 
 // ─── Newer search card shape ────────────────────────────────────────────────
@@ -58,13 +55,10 @@ export interface CardItemData {
   item_card_display_price?: CardDisplayPrice | null;
   item_card_display_sold_count?: CardSoldCount | null;
   item_rating?: ItemRating | null;
-  shop_data?: { shop_name?: string | null } | null;
-  shopee_verified?: boolean | null;
 }
 
 export interface CardDisplayedAsset {
   name?: string | null;
-  image?: string | null;
   shop_location?: string | null;
 }
 
@@ -150,7 +144,6 @@ export interface PdpModel {
   extinfo?: {
     tier_index?: number[];
     is_pre_order?: boolean;
-    estimated_days?: number;
   } | null;
 }
 
@@ -181,11 +174,9 @@ export interface PdpItem {
   shop_location?: string;
   categories?: PdpCategory[];
   description?: string;
-  image?: string;
   stock?: number | null;
   normal_stock?: number | null;
   historical_sold?: number;
-  global_sold_count?: number;
   is_free_shipping?: boolean;
   is_official_shop?: boolean;
 }
@@ -251,7 +242,6 @@ export interface PdpShipping {
 export interface PdpShop {
   shopid: number;
   name: string;
-  place?: string;
   rating_star?: number;
   response_rate?: number;
   follower_count?: number;
@@ -266,7 +256,6 @@ export interface PdpShop {
 // Subset of /api/v2/item/get_ratings (reviews are still served from v2).
 
 export interface Rating {
-  cmtid: number;
   rating_star: number;
   comment?: string | null;
   author_username?: string | null;
@@ -303,7 +292,6 @@ export interface RatingsResponse {
 
 export interface ShopBase {
   shopid: number;
-  userid?: number;
   name: string;
   description?: string | null;
   account?: { username?: string } | null;
@@ -331,7 +319,6 @@ export interface ShopBaseResponse {
 // ─── Flash Sale Types ───────────────────────────────────────────────────────
 
 export interface FlashSaleSession {
-  promotionid: number;
   name?: string;
   /** Unix seconds. */
   start_time: number;
@@ -350,6 +337,5 @@ export interface FlashSaleItem {
   stock?: number;
   /** Units allocated to the flash sale in total. */
   flash_sale_stock?: number;
-  promotionid?: number;
   item_rating?: { rating_star?: number } | null;
 }

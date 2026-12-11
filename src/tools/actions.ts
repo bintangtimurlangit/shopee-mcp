@@ -217,7 +217,7 @@ export function registerActionTools(server: McpServer): void {
           shopId: numericId('Numeric shop ID'),
           voucherCode: z.string().min(1).describe('Voucher code from get_shop_vouchers'),
         },
-        annotations: { ...WRITE, idempotentHint: true },
+        annotations: WRITE,
       },
       async ({ shopId, voucherCode }) => {
         let outcome: string | undefined;

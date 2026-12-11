@@ -1,5 +1,4 @@
 import { launchPersistentContext } from 'cloakbrowser';
-import 'dotenv/config';
 import os from 'node:os';
 import path from 'node:path';
 import type { BrowserContext, Page, Response } from 'playwright-core';

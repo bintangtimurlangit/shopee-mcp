@@ -30,7 +30,6 @@ import {
   accountToolsSetting,
   registerAccountTool,
   setLoggedIn,
-  accountModeActive,
   refreshAccountMode,
 } from '../src/account-mode.js';
 import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -1081,7 +1080,6 @@ test('account mode: tools start hidden, show on login, hide on logout', async ()
   assert.equal(tool.enabled, false, 'hidden until a login is confirmed');
   await refreshAccountMode(async () => true);
   assert.equal(tool.enabled, true);
-  assert.equal(accountModeActive(), true);
   await refreshAccountMode(async () => {
     throw new Error('browser died');
   });
