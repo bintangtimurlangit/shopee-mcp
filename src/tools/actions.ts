@@ -9,7 +9,7 @@
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { collectedJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { collectedJson, shopeeCapture, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
 import { BASE_URL, clickButton, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
@@ -47,8 +47,8 @@ interface ShopTabResponse {
   };
 }
 
-export function shopVouchersFrom(tab: ShopTabResponse | undefined): ShopVoucher[] {
-  return (tab?.data?.decoration ?? []).flatMap((d) => d.shop_voucher?.voucher_list ?? []);
+export function shopVouchersFrom(tab: ShopTabResponse): ShopVoucher[] {
+  return (tab.data?.decoration ?? []).flatMap((d) => d.shop_voucher?.voucher_list ?? []);
 }
 
 export function formatShopVouchers(shopId: string, vouchers: ShopVoucher[]): string {
@@ -198,14 +198,10 @@ export function registerActionTools(server: McpServer): void {
         annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
       },
       async ({ shopId }) => {
-        const tab = await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
-          apiMatches: ['shop/get_shop_tab'],
-          interact: (_page, c) =>
-            collectedJson<ShopTabResponse>(c, 'get_shop_tab', {
-              timeoutMs: 30000,
-              orThrow: new ToolError('Could not read the shop page.'),
-            }),
-        });
+        const tab = await shopeeCapture<ShopTabResponse>(
+          shopeeUrl(`/shop/${shopId}`),
+          'shop/get_shop_tab',
+        );
         return formatShopVouchers(shopId, shopVouchersFrom(tab));
       },
     ),
