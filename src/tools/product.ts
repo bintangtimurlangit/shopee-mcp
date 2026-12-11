@@ -6,7 +6,7 @@ import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
 import { amount, formatCount, formatPrice, formatPriceRange, truncate } from '../utils/format.js';
 import { shopBadges } from './shop.js';
-import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
+import { READ_ONLY, parseProductRef, productArgs, requireProductIds, tool } from './shared.js';
 import type { ProductIds } from './shared.js';
 import type {
   PdpResponse,
@@ -249,7 +249,105 @@ export function fetchProduct({ shopId, itemId }: ProductIds) {
   });
 }
 
+/** A side-by-side table of listings, one column each, plus which is cheapest. */
+export function formatComparison(products: ProductSummary[]): string {
+  const money = (p: ProductSummary, n: number | null): string =>
+    n === null ? '—' : formatPrice(n * 100000, p.currency);
+  const rows: Array<[string, (p: ProductSummary) => string]> = [
+    ['Product', (p) => truncate(p.title, 60).replaceAll('|', '/')],
+    ['Price', (p) => money(p, p.price) + (p.priceMax === null ? '' : ` – ${money(p, p.priceMax)}`)],
+    ['With shop voucher', (p) => money(p, p.priceWithVoucher)],
+    [
+      'Discount',
+      (p) =>
+        p.discountPercent === null
+          ? '—'
+          : `-${p.discountPercent}% (was ${money(p, p.priceBeforeDiscount)})`,
+    ],
+    [
+      'Rating',
+      (p) =>
+        p.rating === null
+          ? '—'
+          : `⭐ ${p.rating.toFixed(2)}${p.ratingCount ? ` (${formatCount(p.ratingCount)})` : ''}`,
+    ],
+    ['Sold', (p) => p.sold ?? '—'],
+    ['Stock', (p) => (p.stock === null ? '—' : formatCount(p.stock))],
+    [
+      'Shop',
+      (p) =>
+        (p.shopName ?? '—').replaceAll('|', '/') +
+        (p.shopeeMall ? ' [Shopee Mall]' : '') +
+        (p.shopRating === null ? '' : ` ⭐ ${p.shopRating.toFixed(1)}`),
+    ],
+    [
+      'Shipping',
+      (p) =>
+        [
+          p.freeShipping
+            ? 'free shipping'
+            : p.shippingFee === null
+              ? ''
+              : `from ${money(p, p.shippingFee)}`,
+          p.shipsFrom ? `ships from ${p.shipsFrom}` : '',
+        ]
+          .filter(Boolean)
+          .join(', ') || '—',
+    ],
+    ['Link', (p) => p.url],
+  ];
+  // The lowest price a buyer can actually reach, voucher included.
+  const best = (p: ProductSummary): number => p.priceWithVoucher ?? p.price;
+  const cheapest = products.reduce((a, b) => (best(b) < best(a) ? b : a));
+  return [
+    `⚖️ **Comparing ${products.length} products**`,
+    '',
+    `| | ${products.map((_, i) => `#${i + 1}`).join(' | ')} |`,
+    `|---|${products.map(() => '---').join('|')}|`,
+    ...rows.map(([label, cell]) => `| ${label} | ${products.map(cell).join(' | ')} |`),
+    '',
+    `💰 Lowest price: #${products.indexOf(cheapest) + 1} at ${money(cheapest, best(cheapest))}` +
+      (cheapest.priceWithVoucher === null ? '' : ' with its shop voucher') +
+      '. Shipping is not included.',
+  ].join('\n');
+}
+
 export function registerProductTools(server: McpServer): void {
+  tool(
+    server,
+    'compare_products',
+    {
+      description:
+        'Compare 2-5 Shopee products side by side: price, voucher price, discount, rating, units sold, stock, shop and shipping, ' +
+        'and which is cheapest. Each product is one page load, so two or three compare fastest.',
+      inputSchema: {
+        products: z
+          .array(z.string())
+          .min(2)
+          .max(5)
+          .describe(
+            `The products, each as a product URL or "shopId/itemId", e.g. ["78730497/47060432055", "${BASE_URL}/product/1/2"]`,
+          ),
+      },
+      outputSchema: { products: z.array(z.object(productShape)) },
+      annotations: READ_ONLY,
+    },
+    async ({ products }) => {
+      const ids = products.map((ref) => {
+        const parsed = parseProductRef(ref);
+        if (!parsed) {
+          throw new ToolError(`"${ref}" is not a product URL or a "shopId/itemId" pair.`);
+        }
+        return parsed;
+      });
+      // ponytail: one after another through the single shared page, ~5-10s each.
+      // Past five this outruns a client's request timeout; it would need a second page.
+      const summaries: ProductSummary[] = [];
+      for (const id of ids) summaries.push((await fetchProduct(id)).data);
+      return { text: formatComparison(summaries), data: { products: summaries } };
+    },
+  );
+
   tool(
     server,
     'get_product_detail',

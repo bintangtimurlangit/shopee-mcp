@@ -79,6 +79,12 @@ export function parseProductUrl(url: string): ProductIds | null {
   return m ? { shopId: m[1], itemId: m[2] } : null;
 }
 
+/** A product reference as people write one: a product URL, or "shopId/itemId". */
+export function parseProductRef(ref: string): ProductIds | null {
+  const ids = /^\s*(\d+)\s*[/.,:\s]\s*(\d+)\s*$/.exec(ref);
+  return ids ? { shopId: ids[1], itemId: ids[2] } : parseProductUrl(ref);
+}
+
 /** Resolve productArgs to IDs: explicit ones win, then the URL. */
 export function requireProductIds(args: {
   shopId?: string;

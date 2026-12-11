@@ -23,6 +23,7 @@ import {
   voucherPrice,
   summarizeProduct,
   formatProduct,
+  formatComparison,
   productShape,
 } from '../src/tools/product.js';
 import { tool } from '../src/tools/shared.js';
@@ -31,7 +32,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { z } from 'zod';
 import { buildSearchPath } from '../src/tools/search.js';
-import { parseProductUrl, requireProductIds } from '../src/tools/shared.js';
+import { parseProductRef, parseProductUrl, requireProductIds } from '../src/tools/shared.js';
 import { ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
 import { formatDuration, formatShop, formatShopResult } from '../src/tools/shop.js';
@@ -1758,5 +1759,51 @@ test('formatShopResult: a bare shop still gets a name and a working link', () =>
   assert.equal(
     formatShopResult({ shopid: 9 }, 3),
     '3. **Shop 9**\n   🆔 Shop ID: `9` | 🔗 https://shopee.co.id/shop/9',
+  );
+});
+
+// ─── compare_products ────────────────────────────────────────────────────────
+
+test('parseProductRef: a "shopId/itemId" pair or any product URL', () => {
+  const ids = { shopId: '78730497', itemId: '47060432055' };
+  assert.deepEqual(parseProductRef('78730497/47060432055'), ids);
+  assert.deepEqual(parseProductRef(' 78730497 . 47060432055 '), ids);
+  assert.deepEqual(parseProductRef('https://shopee.co.id/product/78730497/47060432055'), ids);
+  assert.deepEqual(parseProductRef('https://shopee.co.id/Mouse-i.78730497.47060432055?sp=1'), ids);
+  assert.equal(parseProductRef('47060432055'), null);
+  assert.equal(parseProductRef('mouse wireless'), null);
+});
+
+test('formatComparison: one column per product, cheapest by reachable price', () => {
+  const voucher = summarizeProduct(mousePdp);
+  const plain = {
+    ...voucher,
+    itemId: '2',
+    title: 'Plain | Mouse',
+    price: 299000,
+    priceWithVoucher: null,
+    priceBeforeDiscount: null,
+    discountPercent: null,
+    rating: null,
+    stock: null,
+    freeShipping: true,
+  };
+  const lines = formatComparison([voucher, plain]).split('\n');
+  const row = (label: string) => lines.find((l) => l.startsWith(`| ${label} |`));
+
+  assert.equal(lines[2], '| | #1 | #2 |');
+  assert.equal(row('Product'), '| Product | Mouse Wireless | Plain / Mouse |');
+  assert.equal(row('Price'), '| Price | Rp304.920 | Rp299.000 |');
+  assert.equal(row('With shop voucher'), '| With shop voucher | Rp295.772 | — |');
+  assert.equal(row('Discount'), '| Discount | -38% (was Rp488.000) | — |');
+  assert.equal(row('Rating'), '| Rating | ⭐ 4.87 (1.234) | — |');
+  assert.equal(row('Stock'), '| Stock | 120 | — |');
+  assert.equal(
+    row('Shipping'),
+    '| Shipping | from Rp9.000, ships from Jakarta | free shipping, ships from Jakarta |',
+  );
+  assert.equal(
+    lines.at(-1),
+    '💰 Lowest price: #1 at Rp295.772 with its shop voucher. Shipping is not included.',
   );
 });
