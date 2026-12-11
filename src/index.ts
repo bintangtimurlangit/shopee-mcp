@@ -36,7 +36,8 @@ async function main() {
   });
 
   // Register tool groups. Every tool runs through the shared, logged-in browser
-  // session (see src/browser/session.ts) — sign in once with `npm run login`.
+  // session (see src/browser/session.ts) — sign in once with the `login`
+  // tool or `shopee-mcp login`.
   registerSearchTools(server);
   registerProductTools(server);
   registerVariantTools(server);

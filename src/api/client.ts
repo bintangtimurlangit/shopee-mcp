@@ -23,8 +23,8 @@ export class ShopeeAPIError extends Error {
 export class ShopeeAuthRequiredError extends ShopeeAPIError {
   constructor(endpoint?: string) {
     super(
-      'Shopee blocked this request with its anti-bot gate. Run `npm run login` (or ' +
-        '`shopee-mcp-login`) once to sign in, then retry.',
+      'Shopee blocked this request with its anti-bot gate. Call the `login` tool (or run ' +
+        '`npx -y @bintangtimurlangit/shopee-mcp login`) to sign in, then retry.',
       200,
       endpoint,
       SHOPEE_ANTIBOT_ERROR,
