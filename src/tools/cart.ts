@@ -9,7 +9,7 @@
  * add_to_cart / get_cart were originally contributed in the DystopiaOwO fork.
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Page } from 'playwright';
+import type { Page } from 'playwright-core';
 import { z } from 'zod';
 import { requireLogin, shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY, captureAll, waitForCollected, withPage } from '../browser/session.js';

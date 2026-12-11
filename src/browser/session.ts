@@ -2,7 +2,7 @@ import { launchPersistentContext } from 'cloakbrowser';
 import 'dotenv/config';
 import os from 'node:os';
 import path from 'node:path';
-import type { BrowserContext, Page, Response } from 'playwright';
+import type { BrowserContext, Page, Response } from 'playwright-core';
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -51,6 +51,9 @@ export const PROFILE_DIR =
 // Set SHOPEE_HEADLESS=true only to experiment.
 const HEADLESS = process.env.SHOPEE_HEADLESS === 'true';
 
+// NOTE(audit Bug 6): this Windows Chrome/124 UA contradicts CloakBrowser's own
+// fingerprint (current Chromium, real host platform). Dropping it is probably
+// right but can invalidate saved logins, so it waits for a live check.
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -79,17 +82,17 @@ async function createContext(headless: boolean): Promise<BrowserContext> {
     `Launching CloakBrowser (headless=${headless}, locale=${LOCALE}, tz=${TIMEZONE}) ` +
       `with profile: ${PROFILE_DIR}`,
   );
-  const ctx = (await launchPersistentContext({
+  // No viewport: CloakBrowser 0.8 rejects one (the page follows the real,
+  // maximized window, since an emulated size is itself a bot tell).
+  return launchPersistentContext({
     userDataDir: PROFILE_DIR,
     headless,
     userAgent: USER_AGENT,
     locale: LOCALE,
     timezone: TIMEZONE,
-    viewport: { width: 1366, height: 768 },
     humanize: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  })) as unknown as BrowserContext;
-  return ctx;
+  });
 }
 
 /**
