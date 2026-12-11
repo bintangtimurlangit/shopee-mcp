@@ -7,7 +7,6 @@
  * MCP client already running, the server's `login` tool does the same thing in
  * the window it has open.
  */
-import 'dotenv/config';
 import readline from 'node:readline';
 import { getContext, isLoggedIn, closeContext, BASE_URL, PROFILE_DIR } from './browser/session.js';
 import { profileInUseMessage, profileLockHolder } from './profile-lock.js';

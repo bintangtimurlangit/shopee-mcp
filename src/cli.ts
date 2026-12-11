@@ -4,6 +4,8 @@
  * is what MCP clients run; the subcommands are for setting up by hand.
  * Each command is imported lazily so `--help` doesn't load the browser stack.
  */
+// Before any command loads: session.js reads its settings from the environment.
+import 'dotenv/config';
 import { readFileSync } from 'node:fs';
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf-8')) as {
