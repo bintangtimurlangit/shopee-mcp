@@ -46,6 +46,7 @@ import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/ap
 import { parseLockTarget } from '../src/profile-lock.js';
 import { nodeCheck, displayCheck, cacheCheck, formatReport } from '../src/doctor.js';
 import { staleBuilds, cacheRoot } from '../src/browser-cache.js';
+import { pollUntil } from '../src/tools/status.js';
 
 let failures = 0;
 const pending: Array<{ name: string; fn: () => void | Promise<void> }> = [];
@@ -1130,6 +1131,16 @@ test('doctor: report shows fixes and counts failures', () => {
   assert.ok(out.includes('✗ Display'));
   assert.ok(out.includes('    use xvfb-run'));
   assert.ok(out.endsWith('1 problem(s) found.'));
+});
+
+test('pollUntil: resolves on success, times out, and stops on abort', async () => {
+  let calls = 0;
+  assert.equal(await pollUntil(async () => ++calls >= 3, { timeoutMs: 1000, intervalMs: 5 }), true);
+  assert.equal(calls, 3);
+  assert.equal(await pollUntil(async () => false, { timeoutMs: 30, intervalMs: 10 }), false);
+  const ac = new AbortController();
+  ac.abort();
+  assert.equal(await pollUntil(async () => true, { timeoutMs: 1000, signal: ac.signal }), false);
 });
 
 await runTests();
