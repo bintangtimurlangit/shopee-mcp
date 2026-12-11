@@ -45,6 +45,7 @@ The smoke test opens the browser on your saved profile, so quit any MCP client t
 src/
   cli.ts            # the shopee-mcp command: serve, install, login, doctor
   index.ts          # MCP server entry; registers the tools
+  setup.ts          # runs first in every entry point: reads .env, hides CloakBrowser's update notice
   login.ts          # terminal sign-in (shopee-mcp login)
   login-alias.ts    # deprecated shopee-mcp-login bin
   doctor.ts         # shopee-mcp doctor checks

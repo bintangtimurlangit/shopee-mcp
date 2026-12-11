@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Deprecated `shopee-mcp-login` bin, kept for one release. Delete this file and
 // its package.json bin entry once `shopee-mcp login` has shipped for a release.
-import 'dotenv/config';
+import './setup.js';
 import { login } from './login.js';
 
 process.stderr.write(
