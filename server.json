@@ -7,12 +7,12 @@
     "url": "https://github.com/bintangtimurlangit/shopee-mcp",
     "source": "github"
   },
-  "version": "0.3.0",
+  "version": "0.4.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@bintangtimurlangit/shopee-mcp",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "transport": {
         "type": "stdio"
       },
@@ -23,7 +23,16 @@
           "isRequired": false,
           "format": "string",
           "default": "shopee.co.id",
-          "choices": ["shopee.co.id", "shopee.com.my", "shopee.sg", "shopee.tw"]
+          "choices": [
+            "shopee.co.id",
+            "shopee.com.my",
+            "shopee.sg",
+            "shopee.tw",
+            "shopee.co.th",
+            "shopee.vn",
+            "shopee.ph",
+            "shopee.com.br"
+          ]
         }
       ]
     }
