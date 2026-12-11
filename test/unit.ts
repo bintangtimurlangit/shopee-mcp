@@ -8,9 +8,15 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { flattenSearchItems } from '../src/tools/search.js';
+import { flattenSearchItems, formatResultList } from '../src/tools/search.js';
 import { formatPrice, formatCount, formatDateTime } from '../src/utils/format.js';
-import { priceText, specLines, shippingLines, sellerLines } from '../src/tools/product.js';
+import {
+  priceText,
+  specLines,
+  shippingLines,
+  sellerLines,
+  voucherPrice,
+} from '../src/tools/product.js';
 import { buildSearchPath } from '../src/tools/search.js';
 import { parseProductUrl, requireProductIds } from '../src/tools/shared.js';
 import { ToolError, withErrorHandling } from '../src/utils/errors.js';
@@ -1514,4 +1520,44 @@ test('spaceWrites: the first write goes at once, later ones queue a gap apart', 
   } finally {
     mock.timers.reset();
   }
+});
+
+// ─── with-voucher prices ─────────────────────────────────────────────────────
+
+test('voucherPrice: splits the headline price into without and with the shop voucher', () => {
+  const price = { single_value: 29577200000, range_min: -1, range_max: -1 };
+  const shop_voucher = { voucher_code: 'SVC-1', voucher_discount: 914800000 };
+  assert.deepEqual(
+    voucherPrice({ price, final_price_info: { final_price_vouchers: { shop_voucher } } }),
+    { price: 30492000000, withVoucher: 29577200000, code: 'SVC-1' },
+  );
+  assert.equal(voucherPrice({ price }), undefined);
+  assert.equal(voucherPrice({ price, final_price_info: null }), undefined);
+});
+
+test('search cards: a voucher price is shown beside the price everyone pays', () => {
+  const card = (display: object) => ({
+    itemid: 1,
+    shopid: 2,
+    item_card_displayed_asset: { name: 'Mouse' },
+    item_data: { item_card_display_price: display },
+  });
+  const [withVoucher, plain] = flattenSearchItems([
+    card({ price: 29577200000, applied_product_promo_price: 30492000000 }),
+    card({ price: 30492000000, applied_product_promo_price: 30492000000 }),
+  ] as SearchItem[]);
+  assert.equal(withVoucher.price, 30492000000);
+  assert.equal(withVoucher.priceWithVoucher, 29577200000);
+  assert.equal(plain.price, 30492000000);
+  assert.equal(plain.priceWithVoucher, undefined);
+
+  const text = formatResultList([withVoucher, plain], {
+    title: 't',
+    page: 1,
+    limit: 5,
+    totalCount: 2,
+    nomore: true,
+  });
+  assert.match(text, /💰 Rp304\.920 \| 🎟 Rp295\.772 with shop voucher/);
+  assert.equal(text.match(/with shop voucher/g)?.length, 1);
 });

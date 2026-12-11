@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { formatCount, formatPriceRange } from '../utils/format.js';
+import { formatCount, formatPrice, formatPriceRange } from '../utils/format.js';
 import { READ_ONLY, limitArg, tool } from './shared.js';
 import type { SearchItemsResponse, SearchItem, ItemBasic, SearchResult } from '../api/types.js';
 
@@ -37,6 +37,9 @@ function fromCard(it: SearchItem): SearchResult | null {
 
   const soldCount = d?.item_card_display_sold_count ?? undefined;
   const before = p.original_price ?? p.strikethrough_price ?? undefined;
+  // When a shop voucher is folded into `price`, this is the price without it.
+  const unvouchered = p.applied_product_promo_price ?? 0;
+  const hasVoucher = unvouchered > p.price;
 
   // On a "virtual item" card the top-level ids are a synthetic selection-model
   // placeholder that pdp/get_pc rejects (266900504); real_items holds the actual
@@ -47,7 +50,8 @@ function fromCard(it: SearchItem): SearchResult | null {
     itemid: real?.item_id ?? it.itemid ?? d?.itemid ?? 0,
     shopid: real?.shop_id ?? it.shopid ?? d?.shopid ?? 0,
     name,
-    price: p.price,
+    price: hasVoucher ? unvouchered : p.price,
+    priceWithVoucher: hasVoucher ? p.price : undefined,
     priceBeforeDiscount: before ?? undefined,
     // Newer cards carry no currency field at all — left undefined so the caller
     // falls back to the region's currency.
@@ -134,8 +138,12 @@ export function formatResultList(items: SearchResult[], opts: ResultListOptions)
     const url = `${BASE_URL}/product/${r.shopid}/${r.itemid}`;
 
     lines.push(`${rank}. **${r.name}**`);
+    const currency = r.currency || CURRENCY;
     lines.push(
-      `   💰 ${formatPriceRange(r.price, r.priceMin || -1, r.priceMax || -1, r.currency || CURRENCY)}`,
+      `   💰 ${formatPriceRange(r.price, r.priceMin || -1, r.priceMax || -1, currency)}` +
+        (r.priceWithVoucher
+          ? ` | 🎟 ${formatPrice(r.priceWithVoucher, currency)} with shop voucher`
+          : ''),
     );
     lines.push(
       `   ${rating}${soldText} | 🏪 ${r.shopLocation || 'N/A'}${official} | 🆔 ${r.itemid}`,

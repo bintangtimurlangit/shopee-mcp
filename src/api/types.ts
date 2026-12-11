@@ -39,6 +39,15 @@ export interface CardDisplayPrice {
   strikethrough_price?: number | null;
   original_price?: number | null;
   discount?: number | null;
+  /** Set when `price` already has a shop voucher taken off: the price without it. */
+  applied_product_promo_price?: number | null;
+}
+
+/** The shop voucher Shopee has folded into a displayed price. */
+export interface ShopVoucherHint {
+  voucher_code?: string | null;
+  /** Amount taken off, × 100000 like prices. */
+  voucher_discount?: number | null;
 }
 
 export interface CardSoldCount {
@@ -107,6 +116,8 @@ export interface SearchResult {
   priceMin?: number;
   priceMax?: number;
   priceBeforeDiscount?: number;
+  /** What it costs with the shop's voucher applied, when Shopee advertises one. */
+  priceWithVoucher?: number;
   /** Absent on newer cards — callers fall back to the region's currency. */
   currency?: string;
   ratingStar?: number;
@@ -190,8 +201,12 @@ export interface PdpPriceValue {
 
 export interface PdpProductPrice {
   discount?: number;
+  /** The headline price, which already has the voucher in `final_price_info` taken off. */
   price: PdpPriceValue;
   price_before_discount?: PdpPriceValue;
+  final_price_info?: {
+    final_price_vouchers?: { shop_voucher?: ShopVoucherHint | null } | null;
+  } | null;
 }
 
 /** /api/v4/pdp/get_pc → data.product_review — where the sold/review counts live. */

@@ -9,6 +9,7 @@ import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type {
   PdpResponse,
   PdpPriceValue,
+  PdpProductPrice,
   PdpAttribute,
   PdpItem,
   PdpTierVariation,
@@ -19,6 +20,25 @@ import type {
 /** Render a PDP price value, which is either a single price or a range. */
 export function priceText(p: PdpPriceValue, currency: string): string {
   return formatPriceRange(p.single_value, p.range_min, p.range_max, currency);
+}
+
+/**
+ * Shopee's headline price can already include a shop voucher (shown on the page
+ * as "with voucher"), which the buyer still has to claim and qualify for. This
+ * splits it back into the price anyone pays and the price with the voucher.
+ * Item-level only: Shopee reports it for one variant, not per variant.
+ */
+export function voucherPrice(
+  pp: PdpProductPrice,
+): { price: number; withVoucher: number; code?: string } | undefined {
+  const voucher = pp.final_price_info?.final_price_vouchers?.shop_voucher;
+  const withVoucher = pp.price.single_value;
+  if (!voucher?.voucher_discount || withVoucher < 0) return undefined;
+  return {
+    price: withVoucher + voucher.voucher_discount,
+    withVoucher,
+    code: voucher.voucher_code ?? undefined,
+  };
 }
 
 /**
@@ -110,14 +130,14 @@ export function registerProductTools(server: McpServer): void {
         // Shopee omits the currency on some regions' responses; fall back to the
         // one implied by SHOPEE_DOMAIN rather than assuming Indonesia.
         const currency = item.currency || CURRENCY;
-        const price = priceText(pp.price, currency);
+        const voucher = voucherPrice(pp);
+        const amount = voucher?.price ?? pp.price.single_value;
+        const price = voucher ? formatPrice(amount, currency) : priceText(pp.price, currency);
         const before =
-          pp.price_before_discount && pp.price_before_discount.single_value > pp.price.single_value
+          pp.price_before_discount && pp.price_before_discount.single_value > amount
             ? pp.price_before_discount
             : undefined;
-        const discountPct = before
-          ? Math.round((1 - pp.price.single_value / before.single_value) * 100)
-          : 0;
+        const discountPct = before ? Math.round((1 - amount / before.single_value) * 100) : 0;
 
         const review = data.data?.product_review;
         const conditionLabel = item.condition === 1 ? 'New' : item.condition ? 'Used' : 'Unknown';
@@ -134,6 +154,11 @@ export function registerProductTools(server: McpServer): void {
           `📦 **${item.title}**`,
           '',
           `💰 **Price:** ${price}${before ? ` ~~${priceText(before, currency)}~~ (-${discountPct}%)` : ''}`,
+          voucher
+            ? `🎟 **With shop voucher:** ${formatPrice(voucher.withVoucher, currency)}` +
+              (voucher.code ? ` (code \`${voucher.code}\`)` : '')
+            : '',
+
           '',
           `📊 **Stats:**`,
           `  ⭐ Rating: ${rating ? rating.toFixed(2) : 'N/A'}${ratingCount ? ` (${formatCount(ratingCount)} reviews)` : ''}`,
