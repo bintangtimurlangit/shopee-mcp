@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { formatPrice } from '../utils/price.js';
+import { formatCount, formatPriceRange } from '../utils/format.js';
 import { READ_ONLY, limitArg, tool } from './shared.js';
 import type { SearchItemsResponse, SearchItem, ItemBasic, SearchResult } from '../api/types.js';
 
@@ -95,14 +95,6 @@ export function flattenSearchItems(items: SearchItem[] | null | undefined): Sear
   });
 }
 
-function priceText(r: SearchResult, fallbackCurrency: string): string {
-  const currency = r.currency || fallbackCurrency;
-  if (r.priceMin && r.priceMax && r.priceMin !== r.priceMax) {
-    return `${formatPrice(r.priceMin, currency)} – ${formatPrice(r.priceMax, currency)}`;
-  }
-  return formatPrice(r.price, currency);
-}
-
 export interface ResultListOptions {
   /** First line of the listing, e.g. `🛒 Search Results for "laptop"`. */
   title: string;
@@ -128,7 +120,7 @@ export function formatResultList(items: SearchResult[], opts: ResultListOptions)
 
   const lines: string[] = [
     opts.title,
-    `📊 ${totalCount.toLocaleString('id-ID')} total products | Page ${page}${totalPages > 1 ? `/${totalPages}` : ''}`,
+    `📊 ${formatCount(totalCount)} total products | Page ${page}${totalPages > 1 ? `/${totalPages}` : ''}`,
     ``,
   ];
 
@@ -136,17 +128,15 @@ export function formatResultList(items: SearchResult[], opts: ResultListOptions)
     const rank = (page - 1) * limit + i + 1;
     const rating = r.ratingStar ? `⭐ ${r.ratingStar.toFixed(1)}` : '⭐ N/A';
     // Newer cards give a pre-formatted string ("20k+ sold"); older ones a raw count.
-    const soldLabel = r.soldText
-      ? r.soldText
-      : r.sold
-        ? `${r.sold.toLocaleString('id-ID')} sold`
-        : '';
+    const soldLabel = r.soldText ? r.soldText : r.sold ? `${formatCount(r.sold)} sold` : '';
     const soldText = soldLabel ? ` | 📦 ${soldLabel}` : '';
     const official = r.isOfficialShop ? ' [Shopee Mall]' : '';
     const url = `${BASE_URL}/product/${r.shopid}/${r.itemid}`;
 
     lines.push(`${rank}. **${r.name}**`);
-    lines.push(`   💰 ${priceText(r, CURRENCY)}`);
+    lines.push(
+      `   💰 ${formatPriceRange(r.price, r.priceMin || -1, r.priceMax || -1, r.currency || CURRENCY)}`,
+    );
     lines.push(
       `   ${rating}${soldText} | 🏪 ${r.shopLocation || 'N/A'}${official} | 🆔 ${r.itemid}`,
     );
@@ -160,9 +150,10 @@ export function formatResultList(items: SearchResult[], opts: ResultListOptions)
   return lines.join('\n');
 }
 
-// Sort option → Shopee search-URL params.
+// Sort option → Shopee search-URL params ("popular" is a shop listing's default).
 const SORT_MAP: Record<string, { sortBy: string; order?: string }> = {
   relevance: { sortBy: 'relevancy' },
+  popular: { sortBy: 'pop' },
   newest: { sortBy: 'ctime' },
   top_sales: { sortBy: 'sales' },
   price_low: { sortBy: 'price', order: 'asc' },
@@ -186,13 +177,18 @@ export interface SearchFilters {
  * rating_filter, locations, official_mall), so we never craft the API call.
  */
 export function buildSearchPath(
-  query: string,
+  /** A keyword to search for, or one shop whose whole catalogue to list. */
+  target: string | { shop: string },
   page: number,
   sort: string,
   filters: SearchFilters = {},
 ): string {
   const { sortBy, order } = SORT_MAP[sort] ?? SORT_MAP.relevance;
-  const qs = new URLSearchParams({ keyword: query, page: String(page - 1), sortBy });
+  const qs = new URLSearchParams({
+    ...(typeof target === 'string' ? { keyword: target } : target),
+    page: String(page - 1),
+    sortBy,
+  });
   if (order) qs.set('order', order);
   if (filters.minPrice !== undefined) qs.set('minPrice', String(filters.minPrice));
   if (filters.maxPrice !== undefined) qs.set('maxPrice', String(filters.maxPrice));

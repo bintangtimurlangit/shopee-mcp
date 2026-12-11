@@ -14,11 +14,11 @@ import {
   shopeeCaptureAll,
   shopeeUrl,
 } from '../api/client.js';
-import { BASE_URL, CURRENCY, TIMEZONE, waitForCollected } from '../browser/session.js';
+import { BASE_URL, CURRENCY, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
-import { ToolError, truncate } from '../utils/errors.js';
-import { formatPrice } from '../utils/price.js';
+import { ToolError } from '../utils/errors.js';
+import { formatCount, formatDateTime, formatPrice, truncate } from '../utils/format.js';
 import { limitArg, numericId, tool } from './shared.js';
 
 /** "label_order_completed" → "Order completed". Shopee sends translation keys. */
@@ -29,19 +29,6 @@ export function humanizeLabel(key: string | undefined): string {
     .replace(/_/g, ' ')
     .trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** "29 Sep 2026, 18:00" in the storefront's timezone. */
-export function formatDateTime(unixSeconds: number, timeZone: string = TIMEZONE): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(unixSeconds * 1000));
 }
 
 // ─── orders ──────────────────────────────────────────────────────────────────
@@ -58,8 +45,20 @@ interface OrderItem {
 }
 
 interface OrderCard {
-  shop_info?: { shop_id: number; shop_name?: string };
+  shop_info?: { shop_name?: string };
   product_info?: { item_groups?: Array<{ items?: OrderItem[] }> };
+}
+
+const orderItems = (card: OrderCard): OrderItem[] =>
+  (card.product_info?.item_groups ?? []).flatMap((g) => g.items ?? []);
+
+/** "Name (variant) × 2 — Rp10.000" */
+function orderItemText(it: OrderItem, currency: string): string {
+  const price = it.order_price ?? it.item_price;
+  return (
+    `${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
+    (price !== undefined ? ` — ${formatPrice(price, currency)}` : '')
+  );
 }
 
 interface OrderListDetail {
@@ -114,15 +113,7 @@ export function formatOrder(o: OrderListDetail, index: number): string {
   const lines = [`${index}. **Order \`${card.order_id}\`** — ${status}`];
   for (const c of card.order_list_cards ?? []) {
     if (c.shop_info?.shop_name) lines.push(`   🏪 ${c.shop_info.shop_name}`);
-    for (const g of c.product_info?.item_groups ?? []) {
-      for (const it of g.items ?? []) {
-        const price = it.order_price ?? it.item_price;
-        lines.push(
-          `   • ${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
-            (price !== undefined ? ` — ${formatPrice(price, CURRENCY)}` : ''),
-        );
-      }
-    }
+    lines.push(...orderItems(c).map((it) => `   • ${orderItemText(it, CURRENCY)}`));
   }
   if (card.final_total !== undefined) {
     lines.push(`   💰 Total: ${formatPrice(card.final_total, CURRENCY)}`);
@@ -147,10 +138,7 @@ interface OrderDetail {
     }> | null;
   };
   info_card?: {
-    parcel_cards?: Array<{
-      shop_info?: { shop_name?: string };
-      product_info?: { item_groups?: Array<{ items?: OrderItem[] }> };
-    }>;
+    parcel_cards?: OrderCard[];
     subtotal?: number;
     final_total?: number;
     currency?: string;
@@ -179,16 +167,12 @@ export function formatOrderDetail(orderId: string, d: OrderDetail): string {
   ];
   for (const c of d.info_card?.parcel_cards ?? []) {
     if (c.shop_info?.shop_name) lines.push(`  🏪 ${c.shop_info.shop_name}`);
-    for (const g of c.product_info?.item_groups ?? []) {
-      for (const it of g.items ?? []) {
-        const price = it.order_price ?? it.item_price;
-        lines.push(
-          `  • ${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
-            (price !== undefined ? ` — ${formatPrice(price, currency)}` : '') +
-            ` | 🔗 ${BASE_URL}/product/${it.shop_id}/${it.item_id}`,
-        );
-      }
-    }
+    lines.push(
+      ...orderItems(c).map(
+        (it) =>
+          `  • ${orderItemText(it, currency)} | 🔗 ${BASE_URL}/product/${it.shop_id}/${it.item_id}`,
+      ),
+    );
   }
   if (d.info_card?.final_total !== undefined) {
     lines.push(`  💰 Total paid: ${formatPrice(d.info_card.final_total, currency)}`);
@@ -248,9 +232,18 @@ export function voucherBenefit(v: WalletVoucher, currency: string = CURRENCY): s
     return `${v.discount_percentage}% off${v.discount_cap ? ` (max ${formatPrice(v.discount_cap, currency)})` : ''}`;
   }
   if (v.reward_percentage) {
-    return `${v.reward_percentage}% coins cashback${v.reward_cap ? ` (max ${(v.reward_cap / 100000).toLocaleString('id-ID')} coins)` : ''}`;
+    return `${v.reward_percentage}% coins cashback${v.reward_cap ? ` (max ${formatCount(v.reward_cap / 100000)} coins)` : ''}`;
   }
   return 'Discount';
+}
+
+/** Minimum spend, expiry and how much of the voucher's quota is gone. */
+export function voucherTerms(v: WalletVoucher, currency: string = CURRENCY): string[] {
+  return [
+    v.min_spend ? `min. spend ${formatPrice(v.min_spend, currency)}` : 'no min. spend',
+    v.end_time ? `until ${formatDateTime(v.end_time)}` : '',
+    v.percentage_used ? `${v.percentage_used}% used up` : '',
+  ].filter(Boolean);
 }
 
 export function formatVoucher(
@@ -259,12 +252,7 @@ export function formatVoucher(
   currency: string = CURRENCY,
 ): string {
   const scope = v.shop_name || v.icon_text || 'Shopee';
-  const meta = [
-    v.min_spend ? `min. spend ${formatPrice(v.min_spend, currency)}` : 'no min. spend',
-    v.end_time ? `until ${formatDateTime(v.end_time)}` : '',
-    v.percentage_used ? `${v.percentage_used}% used up` : '',
-  ].filter(Boolean);
-  return `${index}. **${voucherBenefit(v, currency)}** — ${scope}${v.voucher_code ? ` | \`${v.voucher_code}\`` : ''}\n   ${meta.join(' | ')}`;
+  return `${index}. **${voucherBenefit(v, currency)}** — ${scope}${v.voucher_code ? ` | \`${v.voucher_code}\`` : ''}\n   ${voucherTerms(v, currency).join(' | ')}`;
 }
 
 // ─── notifications ───────────────────────────────────────────────────────────
@@ -462,13 +450,13 @@ export function registerAccountTools(server: McpServer): void {
         // which (like prices) is assumed to be ×100000.
         const info = summary.data?.coin_info;
         const balance = info?.fe_available_amount ?? (info?.available_amount ?? 0) / 100000;
-        const lines = [`🪙 **Shopee Coins:** ${balance.toLocaleString('id-ID')}`];
+        const lines = [`🪙 **Shopee Coins:** ${formatCount(balance)}`];
         if (tx.length) {
           lines.push('', '**Recent transactions:**');
           for (const t of tx.slice(0, 10)) {
             const amt = (t.amount ?? 0) / 100000;
             lines.push(
-              `  • ${amt > 0 ? '+' : ''}${amt.toLocaleString('id-ID')}${t.name || t.reason ? ` — ${t.name ?? t.reason}` : ''}${t.ctime ? ` (${formatDateTime(t.ctime)})` : ''}`,
+              `  • ${amt > 0 ? '+' : ''}${formatCount(amt)}${t.name || t.reason ? ` — ${t.name ?? t.reason}` : ''}${t.ctime ? ` (${formatDateTime(t.ctime)})` : ''}`,
             );
           }
         } else {

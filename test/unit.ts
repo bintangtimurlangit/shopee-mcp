@@ -5,15 +5,16 @@
  * Run with: npm run test:unit
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { flattenSearchItems } from '../src/tools/search.js';
-import { formatPrice } from '../src/utils/price.js';
+import { formatPrice, formatCount, formatDateTime } from '../src/utils/format.js';
 import { priceText, specLines, shippingLines, sellerLines } from '../src/tools/product.js';
 import { buildSearchPath } from '../src/tools/search.js';
 import { parseProductUrl, requireProductIds } from '../src/tools/shared.js';
 import { ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
 import { formatDuration, formatShop } from '../src/tools/shop.js';
-import { collectFlashItems, flashStockText, formatTime } from '../src/tools/flashsale.js';
+import { collectFlashItems, flashStockText } from '../src/tools/flashsale.js';
 import { formatCart, modelOptionLabels, findCartItem } from '../src/tools/cart.js';
 import {
   humanizeLabel,
@@ -636,6 +637,13 @@ test('buildSearchPath: filters become the search page’s own params', () => {
   assert.equal(qs.get('officialMall'), 'true');
 });
 
+test('buildSearchPath: a shop target lists that shop’s catalogue, most popular first', () => {
+  assert.equal(
+    buildSearchPath({ shop: '123' }, 2, 'popular'),
+    '/search?shop=123&page=1&sortBy=pop',
+  );
+});
+
 test('buildSearchPath: officialMallOnly=false adds no param', () => {
   assert.ok(
     !buildSearchPath('x', 1, 'relevance', { officialMallOnly: false }).includes('officialMall'),
@@ -833,9 +841,29 @@ test('flashStockText: claimed vs. allocated, and sold out', () => {
   assert.equal(flashStockText(base), '');
 });
 
-test('formatTime: renders in the given storefront timezone', () => {
+test('formatDateTime: renders in the given storefront timezone', () => {
   // 2026-09-29 11:00 UTC is 18:00 in Jakarta.
-  assert.ok(formatTime(1790679600, 'Asia/Jakarta').includes('18:00'));
+  // The month abbreviation ("Sep"/"Sept") varies with the runtime's ICU data.
+  assert.match(formatDateTime(1790679600, 'Asia/Jakarta'), /^29 Sept? 2026, 18:00$/);
+  assert.match(formatDateTime(1790679600, 'Asia/Jakarta', false), /^29 Sept?,? 18:00$/);
+  assert.match(formatDateTime(1790679600, 'America/Sao_Paulo', false), /^29 Sept?,? 08:00$/);
+});
+
+test('counts follow the storefront locale, not a hardcoded Indonesian one', () => {
+  assert.equal(formatCount(2634), '2.634');
+  // LOCALE is fixed at import, so another region needs another process.
+  const script =
+    "import { sellerLines } from './src/tools/product.ts';" +
+    "console.log(sellerLines({ shopid: 1, name: 'S', follower_count: 2634 }).join(' '));";
+  const out = execFileSync(
+    process.execPath,
+    ['--import', 'tsx', '--input-type=module', '-e', script],
+    {
+      env: { ...process.env, SHOPEE_DOMAIN: 'shopee.com.my' },
+      encoding: 'utf8',
+    },
+  );
+  assert.match(out, /2,634 followers/);
 });
 
 // ─── experimental cart ───────────────────────────────────────────────────────

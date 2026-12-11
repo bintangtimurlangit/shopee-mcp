@@ -2,8 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { ToolError, truncate } from '../utils/errors.js';
-import { formatPrice } from '../utils/price.js';
+import { ToolError } from '../utils/errors.js';
+import { formatCount, formatPrice, formatPriceRange, truncate } from '../utils/format.js';
+import { shopBadges } from './shop.js';
 import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type {
   PdpResponse,
@@ -17,10 +18,7 @@ import type {
 
 /** Render a PDP price value, which is either a single price or a range. */
 export function priceText(p: PdpPriceValue, currency: string): string {
-  if (p.range_min >= 0 && p.range_max >= 0 && p.range_min !== p.range_max) {
-    return `${formatPrice(p.range_min, currency)} – ${formatPrice(p.range_max, currency)}`;
-  }
-  return formatPrice(p.single_value, currency);
+  return formatPriceRange(p.single_value, p.range_min, p.range_max, currency);
 }
 
 /**
@@ -72,20 +70,14 @@ export function shippingLines(ship: PdpShipping | null | undefined, currency: st
 /** One-glance seller summary from the shop block bundled with the listing. */
 export function sellerLines(shop: PdpShop | null | undefined): string[] {
   if (!shop) return [];
-  const badges = [
-    shop.is_official_shop ? 'Shopee Mall' : '',
-    shop.is_preferred_plus_seller ? 'Star+' : '',
-    shop.is_shopee_verified ? 'Verified' : '',
-  ].filter(Boolean);
+
   const stats = [
     shop.rating_star ? `⭐ ${shop.rating_star.toFixed(1)}` : '',
     shop.response_rate !== undefined ? `💬 ${shop.response_rate}% response` : '',
-    shop.follower_count !== undefined
-      ? `👥 ${shop.follower_count.toLocaleString('id-ID')} followers`
-      : '',
+    shop.follower_count !== undefined ? `👥 ${formatCount(shop.follower_count)} followers` : '',
   ].filter(Boolean);
   return [
-    `  🏪 ${shop.name}${badges.length ? ` [${badges.join(', ')}]` : ''} — Shop ID \`${shop.shopid}\``,
+    `  🏪 ${shop.name}${shopBadges(shop)} — Shop ID \`${shop.shopid}\``,
     stats.length ? `  ${stats.join(' | ')}` : '',
     shop.vacation ? '  🏖 Seller is on vacation — orders may be delayed' : '',
   ].filter(Boolean);
@@ -144,16 +136,14 @@ export function registerProductTools(server: McpServer): void {
           `💰 **Price:** ${price}${before ? ` ~~${priceText(before, currency)}~~ (-${discountPct}%)` : ''}`,
           '',
           `📊 **Stats:**`,
-          `  ⭐ Rating: ${rating ? rating.toFixed(2) : 'N/A'}${ratingCount ? ` (${ratingCount.toLocaleString('id-ID')} reviews)` : ''}`,
+          `  ⭐ Rating: ${rating ? rating.toFixed(2) : 'N/A'}${ratingCount ? ` (${formatCount(ratingCount)} reviews)` : ''}`,
           soldText ? `  ✅ Sold: ${soldText}` : '',
           '',
           `📋 **Details:**`,
           item.brand ? `  🏷 Brand: ${item.brand}` : '',
           `  🆕 Condition: ${conditionLabel}`,
           breadcrumb ? `  🗂 Category: ${breadcrumb}` : '',
-          stock !== undefined && stock !== null
-            ? `  📦 Stock: ${stock.toLocaleString('id-ID')}`
-            : '',
+          stock !== undefined && stock !== null ? `  📦 Stock: ${formatCount(stock)}` : '',
           item.is_free_shipping ? `  🚚 Free shipping` : '',
           `  📍 Location: ${item.shop_location || 'N/A'}`,
           `  🆔 Item ID: \`${item.item_id}\` | Shop ID: \`${item.shop_id}\``,

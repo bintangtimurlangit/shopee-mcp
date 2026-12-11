@@ -3,19 +3,11 @@ import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { ToolError, truncate } from '../utils/errors.js';
-import { flattenSearchItems, formatResultList } from './search.js';
+import { ToolError } from '../utils/errors.js';
+import { formatCount, truncate } from '../utils/format.js';
+import { buildSearchPath, flattenSearchItems, formatResultList } from './search.js';
 import { READ_ONLY, limitArg, numericId, tool } from './shared.js';
 import type { SearchItemsResponse, ShopBase, ShopBaseResponse } from '../api/types.js';
-
-/** Shop listing sort → the shop search page's params (note "pop", not "relevancy"). */
-const SHOP_SORT_MAP: Record<string, { sortBy: string; order?: string }> = {
-  popular: { sortBy: 'pop' },
-  newest: { sortBy: 'ctime' },
-  top_sales: { sortBy: 'sales' },
-  price_low: { sortBy: 'price', order: 'asc' },
-  price_high: { sortBy: 'price', order: 'desc' },
-};
 
 /** "2h", "3 days" — Shopee reports response time in seconds. */
 export function formatDuration(seconds: number): string {
@@ -26,24 +18,31 @@ export function formatDuration(seconds: number): string {
   return `${Math.round(hours / 24)} days`;
 }
 
-/** Render a shop profile. `now` is injectable so tests are deterministic. */
-export function formatShop(s: ShopBase, now: number = Date.now()): string {
+/** " [Shopee Mall, Star+]", or nothing for an unbadged shop. */
+export function shopBadges(s: {
+  is_official_shop?: boolean;
+  is_preferred_plus_seller?: boolean;
+  is_shopee_verified?: boolean;
+}): string {
   const badges = [
     s.is_official_shop ? 'Shopee Mall' : '',
     s.is_preferred_plus_seller ? 'Star+' : '',
     s.is_shopee_verified ? 'Verified' : '',
   ].filter(Boolean);
+  return badges.length ? ` [${badges.join(', ')}]` : '';
+}
+
+/** Render a shop profile. `now` is injectable so tests are deterministic. */
+export function formatShop(s: ShopBase, now: number = Date.now()): string {
   const username = s.account?.username;
   const lines = [
-    `🏪 **${s.name}**${badges.length ? ` [${badges.join(', ')}]` : ''}`,
+    `🏪 **${s.name}**${shopBadges(s)}`,
     username ? `👤 @${username}` : '',
     '',
     `📊 **Stats:**`,
     s.rating_star ? `  ⭐ Shop rating: ${s.rating_star.toFixed(2)}` : '',
-    s.item_count !== undefined ? `  📦 Products: ${s.item_count.toLocaleString('id-ID')}` : '',
-    s.follower_count !== undefined
-      ? `  👥 Followers: ${s.follower_count.toLocaleString('id-ID')}`
-      : '',
+    s.item_count !== undefined ? `  📦 Products: ${formatCount(s.item_count)}` : '',
+    s.follower_count !== undefined ? `  👥 Followers: ${formatCount(s.follower_count)}` : '',
     s.response_rate !== undefined
       ? `  💬 Chat response: ${s.response_rate}%${s.response_time ? ` (within ~${formatDuration(s.response_time)})` : ''}`
       : '',
@@ -126,11 +125,8 @@ export function registerShopTools(server: McpServer): void {
     ({ shopId, page, limit, sort }) =>
       cached(['shop-products', shopId, page, limit, sort], async () => {
         // /shop/<id>/search redirects here; going direct saves a hop.
-        const { sortBy, order } = SHOP_SORT_MAP[sort] ?? SHOP_SORT_MAP.popular;
-        const qs = new URLSearchParams({ shop: shopId, page: String(page - 1), sortBy });
-        if (order) qs.set('order', order);
         const data = await shopeeCapture<SearchItemsResponse>(
-          shopeeUrl(`/search?${qs.toString()}`),
+          shopeeUrl(buildSearchPath({ shop: shopId }, page, sort)),
           'search/search_items',
         );
 

@@ -3,7 +3,7 @@ import { ShopeeAPIError, collectedJson, shopeeCaptureAll, shopeeUrl } from '../a
 import { BASE_URL, CURRENCY, TIMEZONE, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { formatPrice } from '../utils/price.js';
+import { formatCount, formatDateTime, formatPrice } from '../utils/format.js';
 import { limitArg, tool } from './shared.js';
 import type { FlashSaleItem, FlashSaleSession } from '../api/types.js';
 
@@ -33,25 +33,13 @@ export function collectFlashItems(collected: CollectedResponse[]): FlashSaleItem
   return out;
 }
 
-/** "29 Sep 18:00" in the storefront's timezone. */
-export function formatTime(unixSeconds: number, timeZone: string = TIMEZONE): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(unixSeconds * 1000));
-}
-
 /** "7 of 600 sold" — how much of the flash allocation is gone. */
 export function flashStockText(it: FlashSaleItem): string {
   if (!it.flash_sale_stock || it.stock === undefined) return '';
   const sold = Math.max(0, it.flash_sale_stock - it.stock);
   return it.stock === 0
     ? '🔥 Sold out'
-    : `📦 ${sold.toLocaleString('id-ID')}/${it.flash_sale_stock.toLocaleString('id-ID')} claimed`;
+    : `📦 ${formatCount(sold)}/${formatCount(it.flash_sale_stock)} claimed`;
 }
 
 export function registerFlashSaleTools(server: McpServer): void {
@@ -94,14 +82,16 @@ export function registerFlashSaleTools(server: McpServer): void {
         const lines: string[] = ['⚡ **Shopee Flash Sale**'];
         if (current) {
           lines.push(
-            `🕒 ${current.is_ongoing ? 'Now' : 'Next'}: ${formatTime(current.start_time)} – ${formatTime(current.end_time)} (${TIMEZONE})`,
+            `🕒 ${current.is_ongoing ? 'Now' : 'Next'}: ${formatDateTime(current.start_time, TIMEZONE, false)} – ${formatDateTime(current.end_time, TIMEZONE, false)} (${TIMEZONE})`,
           );
         }
         const upcoming = sessions.filter(
           (s) => s !== current && s.start_time > (current?.start_time ?? 0),
         );
         if (upcoming.length) {
-          lines.push(`⏭ Upcoming: ${upcoming.map((s) => formatTime(s.start_time)).join(', ')}`);
+          lines.push(
+            `⏭ Upcoming: ${upcoming.map((s) => formatDateTime(s.start_time, TIMEZONE, false)).join(', ')}`,
+          );
         }
         lines.push('');
 

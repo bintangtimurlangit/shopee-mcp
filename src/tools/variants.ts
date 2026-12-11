@@ -4,7 +4,7 @@ import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY, captureWithSelections } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
 import { ToolError } from '../utils/errors.js';
-import { formatPrice } from '../utils/price.js';
+import { formatCount, formatPrice } from '../utils/format.js';
 import { optionTiers } from './product.js';
 import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type { PdpItem, PdpModel, PdpResponse, SelectVariationResponse } from '../api/types.js';
@@ -61,7 +61,7 @@ export function stockLookupLabels(item: PdpItem | undefined): string[] {
 }
 
 function stockLabel(r: VariantRow): string {
-  if (r.stock !== undefined) return `📦 ${r.stock.toLocaleString('en-US')} in stock`;
+  if (r.stock !== undefined) return `📦 ${formatCount(r.stock)} in stock`;
   if (r.inStock === true) return '✅ In stock';
   if (r.inStock === false) return '❌ Out of stock';
   return '📦 Stock unknown';

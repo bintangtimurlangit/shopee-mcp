@@ -14,7 +14,7 @@ import { BASE_URL, CURRENCY, waitForCollected, withPage } from '../browser/sessi
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { ToolError } from '../utils/errors.js';
-import { formatPrice } from '../utils/price.js';
+import { formatPrice } from '../utils/format.js';
 import { optionTiers } from './product.js';
 import { numericId, productArgs, requireProductIds, tool } from './shared.js';
 import type { PdpItem, PdpModel, PdpResponse } from '../api/types.js';

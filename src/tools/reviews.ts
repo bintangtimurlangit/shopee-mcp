@@ -5,7 +5,8 @@ import { ShopeeAPIError, checkShopeeJson, shopeeCaptureAll, shopeeUrl } from '..
 import { BASE_URL, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { cached } from '../utils/cache.js';
-import { ToolError, truncate } from '../utils/errors.js';
+import { ToolError } from '../utils/errors.js';
+import { formatCount, truncate } from '../utils/format.js';
 import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type { Rating, RatingSummary, RatingsResponse } from '../api/types.js';
 
@@ -59,7 +60,7 @@ async function clickNextPage(page: Page): Promise<boolean> {
 /** "1★ 455 · 2★ 366 …" from Shopee's 1★..5★ count array. */
 export function starBreakdown(summary: RatingSummary): string {
   return [5, 4, 3, 2, 1]
-    .map((star) => `${star}★ ${(summary.rating_count[star - 1] ?? 0).toLocaleString('id-ID')}`)
+    .map((star) => `${star}★ ${formatCount(summary.rating_count[star - 1] ?? 0)}`)
     .join(' · ');
 }
 
@@ -176,15 +177,13 @@ export function registerReviewTools(server: McpServer): void {
         const summary = last.data?.item_rating_summary;
         const lines: string[] = [`💬 **Reviews** for product \`${ids.itemId}\``];
         if (summary) {
-          lines.push(
-            `📊 ${summary.rating_total.toLocaleString('id-ID')} ratings | ${starBreakdown(summary)}`,
-          );
+          lines.push(`📊 ${formatCount(summary.rating_total)} ratings | ${starBreakdown(summary)}`);
           const extras = [
             summary.rcount_with_context !== undefined
-              ? `${summary.rcount_with_context.toLocaleString('id-ID')} with comments`
+              ? `${formatCount(summary.rcount_with_context)} with comments`
               : '',
             summary.rcount_with_media !== undefined
-              ? `${summary.rcount_with_media.toLocaleString('id-ID')} with media`
+              ? `${formatCount(summary.rcount_with_media)} with media`
               : '',
           ].filter(Boolean);
           if (extras.length) lines.push(`   ${extras.join(' | ')}`);

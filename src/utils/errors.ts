@@ -37,9 +37,3 @@ export async function withErrorHandling(fn: () => Promise<string>): Promise<Call
     return { content: [{ type: 'text', text: errorText(err) }], isError: true };
   }
 }
-
-/** Truncate text to max chars. */
-export function truncate(text: string, maxLen = 200): string {
-  if (text.length <= maxLen) return text;
-  return text.slice(0, maxLen).trimEnd() + '…';
-}

@@ -11,13 +11,12 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page } from 'playwright-core';
 import { z } from 'zod';
 import { shopeeCaptureAll, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, waitForCollected } from '../browser/session.js';
+import { BASE_URL, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
 import { ToolError } from '../utils/errors.js';
-import { formatPrice } from '../utils/price.js';
 import { numericId, productArgs, requireProductIds, tool } from './shared.js';
-import { voucherBenefit, formatDateTime } from './account.js';
+import { voucherBenefit, voucherTerms } from './account.js';
 import type { WalletVoucher } from './account.js';
 import type { PdpResponse, ShopBaseResponse } from '../api/types.js';
 
@@ -70,12 +69,7 @@ export function formatShopVouchers(shopId: string, vouchers: ShopVoucher[]): str
   if (vouchers.length === 0) return `🎟 Shop \`${shopId}\` has no claimable vouchers right now.`;
   const lines = [`🎟 **Vouchers from shop \`${shopId}\`**`, ''];
   vouchers.forEach((v, i) => {
-    const meta = [
-      v.min_spend ? `min. spend ${formatPrice(v.min_spend, CURRENCY)}` : 'no min. spend',
-      v.end_time ? `until ${formatDateTime(v.end_time)}` : '',
-      v.percentage_used ? `${v.percentage_used}% used up` : '',
-      v.is_claimed_before ? '✅ claimed' : '',
-    ].filter(Boolean);
+    const meta = [...voucherTerms(v), ...(v.is_claimed_before ? ['✅ claimed'] : [])];
     lines.push(
       `${i + 1}. **${voucherBenefit(v)}** | code \`${v.voucher_code}\``,
       `   ${meta.join(' | ')}`,
