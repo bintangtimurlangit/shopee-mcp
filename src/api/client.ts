@@ -51,6 +51,10 @@ function startCooldown(): void {
   cooldownUntil = Date.now() + COOLDOWN_MS;
 }
 
+const SOLVE_CAPTCHA_HINT =
+  "solve it in the browser window this server opened, then call the `login` tool: it sees you're " +
+  'still signed in and lifts the pause.';
+
 /** Lift the pause early, e.g. once the person has solved the captcha. */
 export function resetCooldown(): void {
   timeoutsInARow = 0;
@@ -65,7 +69,7 @@ export function assertNotCoolingDown(): void {
   throw new ShopeeAPIError(
     `Paused after Shopee's anti-bot check fired; retrying now would only prolong the block. ` +
       `Try again in ${Math.ceil(left / 60000)} min (after ${at}). If Shopee is showing a captcha, ` +
-      'run `npm run login` and complete it in the browser window first.',
+      SOLVE_CAPTCHA_HINT,
   );
 }
 
@@ -95,8 +99,8 @@ export async function checkShopeeJson(
     if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
     startCooldown();
     throw new ShopeeAPIError(
-      `Shopee's anti-bot check wants a captcha solved (error ${ANTIBOT_ERROR}, ${apiMatch}). ` +
-        'Run `npm run login`, complete the verification in the browser window, then retry.',
+      `Shopee's anti-bot check wants a captcha solved (error ${ANTIBOT_ERROR}, ${apiMatch}). To go on, ` +
+        SOLVE_CAPTCHA_HINT,
     );
   }
   throw new ShopeeAPIError(

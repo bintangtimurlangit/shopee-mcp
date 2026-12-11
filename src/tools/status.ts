@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { resetCooldown } from '../api/client.js';
 import { isLoggedIn, withPage, DOMAIN, BASE_URL, PROFILE_DIR } from '../browser/session.js';
 import { accountToolsSetting, setLoggedIn } from '../account-mode.js';
 import { profileInUseMessage, profileLockHolder } from '../profile-lock.js';
@@ -108,6 +109,9 @@ export function registerStatusTools(server: McpServer): void {
     ({ timeout_seconds }, extra) =>
       explainProfileInUse(async () => {
         if (await isLoggedIn()) {
+          // Signed in already: the person is calling this after solving a
+          // captcha, so the anti-bot pause has done its job.
+          resetCooldown();
           setLoggedIn(true);
           return `✅ Already logged in to ${DOMAIN}.\n${modeText()}`;
         }
@@ -138,7 +142,9 @@ export function registerStatusTools(server: McpServer): void {
                   .catch(() => {});
 
         // Hold the page for the whole wait so no other tool navigates away
-        // from the login form mid-sign-in.
+        // from the login form mid-sign-in. It also counts as browser activity,
+        // so the idle close waits out the sign-in and restarts its countdown
+        // after; getContext(false) would pin the window open for good instead.
         const ok = await withPage(async (page) => {
           await page.goto(`${BASE_URL}/buyer/login`, {
             waitUntil: 'domcontentloaded',
@@ -152,6 +158,7 @@ export function registerStatusTools(server: McpServer): void {
           });
         });
 
+        if (ok) resetCooldown();
         setLoggedIn(ok);
         return ok
           ? `✅ Logged in to ${DOMAIN}. The session is saved for next time.\n${modeText()}`
