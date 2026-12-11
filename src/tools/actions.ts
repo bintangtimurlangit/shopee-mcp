@@ -17,7 +17,7 @@ import { ToolError } from '../utils/errors.js';
 import { numericId, productArgs, requireProductIds, tool } from './shared.js';
 import { voucherBenefit, voucherTerms } from './account.js';
 import type { WalletVoucher } from './account.js';
-import type { PdpResponse, ShopBaseResponse } from '../api/types.js';
+import type { ShopBaseResponse } from '../api/types.js';
 
 const WRITE = {
   readOnlyHint: false,
@@ -68,6 +68,49 @@ export function formatShopVouchers(shopId: string, vouchers: ShopVoucher[]): str
 const VOUCHER_BUTTON = '^(claim|klaim|simpan|use|pakai|gunakan|領取|使用)$';
 const VOUCHER_CLAIM = '^(claim|klaim|simpan|領取)$';
 
+// ─── like and follow ─────────────────────────────────────────────────────────
+
+/**
+ * Put a two-state button in the wanted state: read the current state from the
+ * page's own payload, click only when it differs, and wait for Shopee to
+ * confirm. Resolves to whether anything changed, with the payload.
+ */
+function toggleViaButton<P>(
+  pageUrl: string,
+  t: {
+    /** The response that holds the current state. */
+    stateApi: string;
+    /** The call the click fires. */
+    actionApi: string;
+    button: string;
+    isOn: (payload: P) => boolean | undefined;
+    want: boolean;
+    /** For error messages: "product", "like", "unlike". */
+    words: { page: string; button: string; action: string };
+  },
+): Promise<{ changed: boolean; payload: P }> {
+  return shopeeCaptureAll(pageUrl, {
+    apiMatches: [t.stateApi, t.actionApi],
+    interact: async (page, got) => {
+      const payload = await collectedJson<P>(got, t.stateApi, { timeoutMs: 30000 });
+      const on = payload && t.isOn(payload);
+      if (!payload || on === undefined) {
+        throw new ToolError(`Could not read the ${t.words.page} page. Nothing was changed.`);
+      }
+      if (on === t.want) return { changed: false, payload };
+      await page.waitForTimeout(1500);
+      if (!(await clickButton(page, t.button))) {
+        throw new ToolError(`Could not find the ${t.words.button} button. Nothing was changed.`);
+      }
+      await waitForCollected(got, (c) => !!find(c, t.actionApi), 12000);
+      if (!succeeded(find(got, t.actionApi))) {
+        throw new ToolError(`Shopee did not confirm the ${t.words.action}.`);
+      }
+      return { changed: true, payload };
+    },
+  });
+}
+
 // ─── tools ───────────────────────────────────────────────────────────────────
 
 export function registerActionTools(server: McpServer): void {
@@ -87,36 +130,21 @@ export function registerActionTools(server: McpServer): void {
       },
       async ({ like, ...product }) => {
         const ids = requireProductIds(product);
-
-        let already: boolean | undefined;
-        let clicked = false;
-        const action = like ? 'pages/like_items' : 'pages/unlike_items';
-        const got = await shopeeCaptureAll(shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`), {
-          apiMatches: ['pdp/get_pc', action],
-          interact: async (page, c) => {
-            const pdp = await collectedJson<
-              PdpResponse & { data?: { product_review?: { liked?: boolean } } }
-            >(c, 'pdp/get_pc', { timeoutMs: 30000 });
-            already = pdp?.data?.product_review?.liked;
-            if (already === undefined || already === like) return c;
-            // The heart button reads "Favorite (6,3k)" / "Favorit (…)" / "喜歡 (…)".
-            await page.waitForTimeout(1500);
-            clicked = await clickButton(page, '^(favorite|favorit|disukai|suka|喜歡|喜欢)\\s*\\(');
-            if (clicked) await waitForCollected(c, (x) => !!find(x, action), 12000);
-            return c;
-          },
+        const { changed } = await toggleViaButton<{
+          data?: { product_review?: { liked?: boolean } };
+        }>(shopeeUrl(`/product/${ids.shopId}/${ids.itemId}`), {
+          stateApi: 'pdp/get_pc',
+          actionApi: like ? 'pages/like_items' : 'pages/unlike_items',
+          // The heart button reads "Favorite (6,3k)" / "Favorit (…)" / "喜歡 (…)".
+          button: '^(favorite|favorit|disukai|suka|喜歡|喜欢)\\s*\\(',
+          isOn: (pdp) => pdp.data?.product_review?.liked,
+          want: like,
+          words: { page: 'product', button: 'like', action: like ? 'like' : 'unlike' },
         });
-
         const link = `🔗 ${BASE_URL}/product/${ids.shopId}/${ids.itemId}`;
-        if (already === undefined)
-          throw new ToolError('Could not read the product page. Nothing was changed.');
-        if (already === like)
-          return `ℹ️ Already ${like ? 'liked' : 'not liked'}. Nothing was changed.\n${link}`;
-        if (!clicked) throw new ToolError('Could not find the like button. Nothing was changed.');
-        if (!succeeded(find(got, action))) {
-          throw new ToolError(`Shopee did not confirm the ${like ? 'like' : 'unlike'}.\n${link}`);
-        }
-        return `${like ? '❤️ Liked' : '🤍 Unliked'} the product.\n${link}`;
+        return changed
+          ? `${like ? '❤️ Liked' : '🤍 Unliked'} the product.\n${link}`
+          : `ℹ️ Already ${like ? 'liked' : 'not liked'}. Nothing was changed.\n${link}`;
       },
     ),
   );
@@ -139,44 +167,21 @@ export function registerActionTools(server: McpServer): void {
         annotations: WRITE,
       },
       async ({ shopId, follow }) => {
-        let already: boolean | undefined;
-        let name = `shop ${shopId}`;
-        let clicked = false;
-        const action = follow ? 'shop/follow' : 'shop/unfollow';
-        const got = await shopeeCaptureAll(shopeeUrl(`/shop/${shopId}`), {
-          apiMatches: ['shop/get_shop_base_v2', action],
-          interact: async (page, c) => {
-            const base = (
-              await collectedJson<ShopBaseResponse & { data?: { followed?: boolean } }>(
-                c,
-                'get_shop_base_v2',
-                { timeoutMs: 30000 },
-              )
-            )?.data;
-            already = base?.followed;
-            if (base?.name) name = base.name;
-            if (already === follow) return c;
-            await page.waitForTimeout(1500);
-            // Follow ⇄ Following ("Ikuti" ⇄ "Mengikuti", "關注" ⇄ "已關注").
-            clicked = await clickButton(
-              page,
-              follow ? '^(follow|ikuti|關注|关注)$' : '^(following|mengikuti|已關注|已关注)$',
-            );
-            if (clicked) await waitForCollected(c, (x) => !!find(x, action), 12000);
-            return c;
-          },
+        const { changed, payload } = await toggleViaButton<
+          ShopBaseResponse & { data?: { followed?: boolean } }
+        >(shopeeUrl(`/shop/${shopId}`), {
+          stateApi: 'shop/get_shop_base_v2',
+          actionApi: follow ? 'shop/follow' : 'shop/unfollow',
+          // Follow ⇄ Following ("Ikuti" ⇄ "Mengikuti", "關注" ⇄ "已關注").
+          button: follow ? '^(follow|ikuti|關注|关注)$' : '^(following|mengikuti|已關注|已关注)$',
+          isOn: (shop) => shop.data?.followed,
+          want: follow,
+          words: { page: 'shop', button: 'Follow', action: follow ? 'follow' : 'unfollow' },
         });
-
-        if (already === undefined)
-          throw new ToolError('Could not read the shop page. Nothing was changed.');
-        if (already === follow) {
-          return `ℹ️ Already ${follow ? 'following' : 'not following'} ${name}. Nothing was changed.`;
-        }
-        if (!clicked) throw new ToolError('Could not find the Follow button. Nothing was changed.');
-        if (!succeeded(find(got, action))) {
-          throw new ToolError(`Shopee did not confirm the ${follow ? 'follow' : 'unfollow'}.`);
-        }
-        return `${follow ? '➕ Now following' : '➖ Unfollowed'} ${name}.\n🔗 ${BASE_URL}/shop/${shopId}`;
+        const name = payload.data?.name || `shop ${shopId}`;
+        return changed
+          ? `${follow ? '➕ Now following' : '➖ Unfollowed'} ${name}.\n🔗 ${BASE_URL}/shop/${shopId}`
+          : `ℹ️ Already ${follow ? 'following' : 'not following'} ${name}. Nothing was changed.`;
       },
     ),
   );
