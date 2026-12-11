@@ -57,6 +57,9 @@ let discovered: { shopId: string; itemId: string } | null = null;
 // every tool short-circuits to the login prompt regardless of the ids passed.
 const PLACEHOLDER = { shopId: '1', itemId: '1' };
 
+/** A storefront category, taken from get_categories for the same reason. */
+let categoryId = '11044364';
+
 const CHECKS: Check[] = [
   {
     tool: 'search_products',
@@ -77,6 +80,19 @@ const CHECKS: Check[] = [
     tool: 'get_search_suggestions',
     args: {},
     expect: ['Trending searches', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_categories',
+    args: {},
+    expect: ['Shopee categories', 'Not signed in to Shopee'],
+    capture: (text) => {
+      categoryId = /🆔 `(\d+)`/.exec(text)?.[1] ?? categoryId;
+    },
+  },
+  {
+    tool: 'browse_category',
+    args: () => ({ categoryId, limit: 3 }),
+    expect: ['products | showing', 'No products listed', 'Not signed in to Shopee'],
   },
   {
     tool: 'get_product_detail',

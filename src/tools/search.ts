@@ -60,7 +60,7 @@ function fromCard(it: SearchItem): SearchResult | null {
     sold: soldCount?.historical_sold_count ?? soldCount?.monthly_sold_count ?? undefined,
     soldText:
       soldCount?.historical_sold_count_text ?? soldCount?.monthly_sold_count_text ?? undefined,
-    shopLocation: asset?.shop_location ?? undefined,
+    shopLocation: asset?.shop_location ?? d?.shop_data?.shop_location ?? undefined,
     // No Shopee Mall equivalent is exposed on these cards (`shopee_verified` is a
     // different, seller-level flag), so the badge is simply omitted.
     isOfficialShop: undefined,
@@ -145,6 +145,29 @@ export function resultData(r: SearchResult): z.infer<(typeof searchShape)['resul
   };
 }
 
+/** Numbered product entries, the first numbered `firstRank`. */
+export function formatResults(items: SearchResult[], firstRank = 1): string {
+  return items
+    .map((r, i) => {
+      const rating = r.ratingStar ? `⭐ ${r.ratingStar.toFixed(1)}` : '⭐ N/A';
+      // Newer cards give a pre-formatted string ("20k+ sold"); older ones a raw count.
+      const soldLabel = r.soldText ? r.soldText : r.sold ? `${formatCount(r.sold)} sold` : '';
+      const soldText = soldLabel ? ` | 📦 ${soldLabel}` : '';
+      const official = r.isOfficialShop ? ' [Shopee Mall]' : '';
+      const currency = r.currency || CURRENCY;
+      return [
+        `${firstRank + i}. **${r.name}**`,
+        `   💰 ${formatPriceRange(r.price, r.priceMin || -1, r.priceMax || -1, currency)}` +
+          (r.priceWithVoucher
+            ? ` | 🎟 ${formatPrice(r.priceWithVoucher, currency)} with shop voucher`
+            : ''),
+        `   ${rating}${soldText} | 🏪 ${r.shopLocation || 'N/A'}${official} | 🆔 ${r.itemid}`,
+        `   🔗 ${BASE_URL}/product/${r.shopid}/${r.itemid}`,
+      ].join('\n');
+    })
+    .join('\n\n');
+}
+
 export interface ResultListOptions {
   /** First line of the listing, e.g. `🛒 Search Results for "laptop"`. */
   title: string;
@@ -174,29 +197,7 @@ export function formatResultList(items: SearchResult[], opts: ResultListOptions)
     ``,
   ];
 
-  shown.forEach((r, i) => {
-    const rank = (page - 1) * limit + i + 1;
-    const rating = r.ratingStar ? `⭐ ${r.ratingStar.toFixed(1)}` : '⭐ N/A';
-    // Newer cards give a pre-formatted string ("20k+ sold"); older ones a raw count.
-    const soldLabel = r.soldText ? r.soldText : r.sold ? `${formatCount(r.sold)} sold` : '';
-    const soldText = soldLabel ? ` | 📦 ${soldLabel}` : '';
-    const official = r.isOfficialShop ? ' [Shopee Mall]' : '';
-    const url = `${BASE_URL}/product/${r.shopid}/${r.itemid}`;
-
-    lines.push(`${rank}. **${r.name}**`);
-    const currency = r.currency || CURRENCY;
-    lines.push(
-      `   💰 ${formatPriceRange(r.price, r.priceMin || -1, r.priceMax || -1, currency)}` +
-        (r.priceWithVoucher
-          ? ` | 🎟 ${formatPrice(r.priceWithVoucher, currency)} with shop voucher`
-          : ''),
-    );
-    lines.push(
-      `   ${rating}${soldText} | 🏪 ${r.shopLocation || 'N/A'}${official} | 🆔 ${r.itemid}`,
-    );
-    lines.push(`   🔗 ${url}`);
-    if (i < shown.length - 1) lines.push('');
-  });
+  lines.push(formatResults(shown, (page - 1) * limit + 1));
 
   if (!opts.nomore) {
     lines.push(``, `📄 Use page=${page + 1} to see more results.`);
@@ -205,7 +206,7 @@ export function formatResultList(items: SearchResult[], opts: ResultListOptions)
 }
 
 // Sort option → Shopee search-URL params ("popular" is a shop listing's default).
-const SORT_MAP: Record<string, { sortBy: string; order?: string }> = {
+export const SORT_MAP: Record<string, { sortBy: string; order?: string }> = {
   relevance: { sortBy: 'relevancy' },
   popular: { sortBy: 'pop' },
   newest: { sortBy: 'ctime' },

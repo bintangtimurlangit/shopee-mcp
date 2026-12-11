@@ -1,0 +1,159 @@
+{
+  "error": null,
+  "data": {
+    "total": 443,
+    "key": "category_landing_page_sec",
+    "units": [
+      {
+        "data_type": "item",
+        "item": {
+          "item_card_displayed_asset": {
+            "name": "AKRILIK Lembaran CUSTOM / Akrilik bening / Custom Akrilik / Acrylic",
+            "shop_location": null
+          },
+          "item_data": {
+            "itemid": 23638688149,
+            "shopid": 276836305,
+            "item_card_display_price": {
+              "item_id": 23638688149,
+              "model_id": 165826347945,
+              "promotion_type": 324,
+              "promotion_id": 10000010850,
+              "price": 100000000,
+              "strikethrough_price": null,
+              "discount": 0,
+              "discount_text": null,
+              "hidden_price_display_text": null,
+              "recommended_shop_voucher_promotion_id": null,
+              "recommended_platform_voucher_promotion_id": null,
+              "recommended_shop_voucher_info": null,
+              "recommended_platform_voucher_info": null,
+              "original_price": 100000000,
+              "pix_discount_info": null,
+              "display_price_asset": null,
+              "model_selection_logic": 3,
+              "applied_product_promo_price": 100000000,
+              "recommended_ads_voucher_info": null,
+              "applied_payment_channel_promotion": null,
+              "payment_channel_selection_result": null
+            },
+            "item_card_display_sold_count": {
+              "historical_sold_count": null,
+              "historical_sold_count_text": "10RB+ terjual",
+              "monthly_sold_count_text": "1RB+ Terjual/Bln"
+            },
+            "item_rating": {
+              "rating_star": 4.928540305010893,
+              "rating_count": [2321, 8, 6, 14, 86, 2207]
+            },
+            "shop_data": {
+              "shop_name": "Marga Cipta Anugerah",
+              "shop_icon": null,
+              "shop_location": "KOTA JAKARTA BARAT"
+            }
+          }
+        }
+      },
+      {
+        "data_type": "item",
+        "item": {
+          "item_card_displayed_asset": {
+            "name": "Blue Switch Keyboard | Switch Keyboard Mechanical Clicky untuk Fidget Clicker 3D Print",
+            "shop_location": null
+          },
+          "item_data": {
+            "itemid": 57462583364,
+            "shopid": 842898959,
+            "item_card_display_price": {
+              "item_id": 57462583364,
+              "model_id": 138481105433,
+              "promotion_type": 324,
+              "promotion_id": 10000010110,
+              "price": 118000000,
+              "strikethrough_price": 125000000,
+              "discount": 6,
+              "discount_text": null,
+              "hidden_price_display_text": null,
+              "recommended_shop_voucher_promotion_id": null,
+              "recommended_platform_voucher_promotion_id": null,
+              "recommended_shop_voucher_info": null,
+              "recommended_platform_voucher_info": null,
+              "original_price": 125000000,
+              "pix_discount_info": null,
+              "display_price_asset": null,
+              "model_selection_logic": 3,
+              "applied_product_promo_price": 118000000,
+              "recommended_ads_voucher_info": null,
+              "applied_payment_channel_promotion": null,
+              "payment_channel_selection_result": null
+            },
+            "item_card_display_sold_count": {
+              "historical_sold_count": null,
+              "historical_sold_count_text": "10RB+ terjual",
+              "monthly_sold_count_text": "1RB+ Terjual/Bln"
+            },
+            "item_rating": {
+              "rating_star": 4.987381703470032,
+              "rating_count": [1281, 1, 0, 2, 8, 1270]
+            },
+            "shop_data": {
+              "shop_name": "Lanokit3D_ig",
+              "shop_icon": null,
+              "shop_location": "KOTA JAKARTA BARAT"
+            }
+          }
+        }
+      },
+      {
+        "data_type": "item",
+        "item": {
+          "item_card_displayed_asset": {
+            "name": "AKRILIK Lembaran CUSTOM / Acrylic Custom /  Marga cipta / Acrylic",
+            "shop_location": null
+          },
+          "item_data": {
+            "itemid": 4452200632,
+            "shopid": 276836305,
+            "item_card_display_price": {
+              "item_id": 4452200632,
+              "model_id": 21891102450,
+              "promotion_type": 0,
+              "promotion_id": 0,
+              "price": 100000000,
+              "strikethrough_price": null,
+              "discount": 0,
+              "discount_text": null,
+              "hidden_price_display_text": null,
+              "recommended_shop_voucher_promotion_id": null,
+              "recommended_platform_voucher_promotion_id": null,
+              "recommended_shop_voucher_info": null,
+              "recommended_platform_voucher_info": null,
+              "original_price": 100000000,
+              "pix_discount_info": null,
+              "display_price_asset": null,
+              "model_selection_logic": 3,
+              "applied_product_promo_price": 100000000,
+              "recommended_ads_voucher_info": null,
+              "applied_payment_channel_promotion": null,
+              "payment_channel_selection_result": null
+            },
+            "item_card_display_sold_count": {
+              "historical_sold_count": null,
+              "historical_sold_count_text": "10RB+ terjual",
+              "monthly_sold_count_text": "1RB+ Terjual/Bln"
+            },
+            "item_rating": {
+              "rating_star": 4.935246995994659,
+              "rating_count": [1511, 10, 2, 5, 45, 1449]
+            },
+            "shop_data": {
+              "shop_name": "Marga Cipta Anugerah",
+              "shop_icon": null,
+              "shop_location": "KOTA JAKARTA BARAT"
+            }
+          }
+        }
+      }
+    ]
+  }
+}

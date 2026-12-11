@@ -17,6 +17,8 @@ An MCP server for **exploring Shopee** — product search, prices, reviews, shop
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `search_products`        | Keyword search with sorting, **filters** (price range, min rating, seller location, Shopee Mall only) & pagination — prices, sold counts, IDs, URLs.       |
 | `get_search_suggestions` | Completions for a partial query, as Shopee's search box offers them, or the searches trending now.                                                         |
+| `get_categories`         | Shopee's category tree: top-level categories, or one category's subcategories, with the IDs `browse_category` takes.                                       |
+| `browse_category`        | Products in a category, Shopee's recommended order or sorted by sales, newest or price, with the category's product count.                                 |
 | `get_product_detail`     | One product — price & discount, rating, sold count, stock, category, **specs**, **shipping** (fee, free-shipping threshold, ETA), **seller**, description. |
 | `get_product_variants`   | Every variant of a listing — model IDs, variant names, per-variant prices and availability. Opt into `includeStock` for exact counts.                      |
 | `get_product_reviews`    | Rating summary (star breakdown, with-media/comment counts) and pages of buyer reviews — filter by star rating, comments, or media.                         |
@@ -33,6 +35,8 @@ Per the [MCP annotations spec](https://modelcontextprotocol.io/) — every defau
 | ------------------------ | :-------: | :--------: | :---------: |
 | `search_products`        |     ✓     |     ✓      |      –      |
 | `get_search_suggestions` |     ✓     |     ✓      |      –      |
+| `get_categories`         |     ✓     |     ✓      |      –      |
+| `browse_category`        |     ✓     |     ✓      |      –      |
 | `get_product_detail`     |     ✓     |     ✓      |      –      |
 | `get_product_variants`   |     ✓     |     ✓      |      –      |
 | `get_product_reviews`    |     ✓     |     ✓      |      –      |

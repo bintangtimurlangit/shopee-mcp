@@ -64,6 +64,8 @@ export interface CardItemData {
   item_card_display_price?: CardDisplayPrice | null;
   item_card_display_sold_count?: CardSoldCount | null;
   item_rating?: ItemRating | null;
+  /** Recommendation feeds put the location here rather than on the displayed asset. */
+  shop_data?: { shop_location?: string | null } | null;
 }
 
 export interface CardDisplayedAsset {
@@ -72,10 +74,11 @@ export interface CardDisplayedAsset {
 }
 
 export interface SearchItem {
-  itemid: number;
-  shopid: number;
+  /** Absent on recommendation-feed cards, which carry the ids in `item_data`. */
+  itemid?: number;
+  shopid?: number;
   /** Null on newer card-shaped results; the product then lives in the fields below. */
-  item_basic: ItemBasic;
+  item_basic?: ItemBasic | null;
   item_data?: CardItemData | null;
   item_card_displayed_asset?: CardDisplayedAsset | null;
   /**
