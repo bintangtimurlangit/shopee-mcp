@@ -168,7 +168,7 @@ Clients read these MCP tool annotations to decide which calls to confirm with yo
 - **State checked first.** Liking a liked product or claiming a claimed voucher changes nothing.
 - **Refuse rather than guess.** A listing with variants needs an explicit `modelId`. `add_to_cart` checks that the quantity box shows what you asked for and never falls back to "Buy Now". `claim_shop_voucher` clicks only when the page's voucher buttons match the shop's voucher list.
 - **Space between writes.** Calls that are not read-only start 2 to 4 seconds apart, so a burst of calls does not look like a bot.
-- **A pause after an anti-bot block.** When Shopee's anti-bot check fires, the server refuses further Shopee calls for 3 minutes by default, because retrying straight away tends to extend the block. Solve the captcha in the browser window and call `login` to lift the pause early.
+- **A pause after an anti-bot block.** When Shopee's anti-bot check fires, the server refuses further Shopee calls for 3 minutes by default, because retrying straight away tends to extend the block. To end the pause early, solve the captcha in the browser window, then ask your agent to call `login`. It checks that Shopee loads again before it ends the pause.
 
 These tools drive Shopee's web pages, so a site redesign can break them.
 
@@ -243,7 +243,7 @@ npx -y @bintangtimurlangit/shopee-mcp doctor
 
 **"Not signed in to Shopee".** Ask your agent to call the `login` tool, then sign in in the browser window.
 
-**"Shopee's anti-bot check wants a captcha solved", or calls are paused.** Switch to the browser window, solve the captcha, then ask your agent to call `login`. It sees you are still signed in and lifts the pause. Otherwise the pause ends on its own after 3 minutes.
+**"Shopee's anti-bot check wants a captcha solved", or calls are paused.** Switch to the browser window, solve the captcha, then ask your agent to call `login`. It checks that Shopee loads again and ends the pause. If Shopee is still blocking, the pause stays. Otherwise it ends on its own after 3 minutes.
 
 **"The Shopee browser profile is already in use".** Only one process can use the profile, and it is usually the server inside your MCP client. Sign in through the agent with the `login` tool, or quit the client before you run `shopee-mcp login` in a terminal.
 

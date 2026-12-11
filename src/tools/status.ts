@@ -1,6 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { resetCooldown } from '../api/client.js';
+import { endCooldownIfClear, resetCooldown } from '../api/client.js';
 import {
   hasContext,
   isLoggedIn,
@@ -102,8 +102,8 @@ export function registerStatusTools(server: McpServer): void {
         'already has open, then waits while the user signs in there (password, OTP, captcha). ' +
         'Before calling, tell the user to switch to that browser window. ' +
         'Returns as soon as the login is detected, and turns on the account tools. ' +
-        'If already logged in, it returns at once. Also call it after the user solves a captcha. ' +
-        'It confirms the session and lifts the anti-bot pause.',
+        'If already logged in, it returns at once. After the user has solved a captcha, call it to ' +
+        'check that Shopee loads again, which ends the anti-bot pause.',
       inputSchema: {
         timeout_seconds: z
           .number()
@@ -123,11 +123,18 @@ export function registerStatusTools(server: McpServer): void {
     ({ timeout_seconds }, extra) =>
       explainProfileInUse(async () => {
         if (await isLoggedIn()) {
-          // Signed in already: the person is calling this after solving a
-          // captcha, so the anti-bot pause has done its job.
-          resetCooldown();
           setLoggedIn(true);
-          return `✅ Already logged in to ${DOMAIN}.\n${modeText()}`;
+          // Signed in already, so this may be a call after a captcha. Being
+          // signed in proves nothing about the block: the pause ends only if
+          // Shopee serves a page again.
+          const clear = await endCooldownIfClear();
+          return (
+            `✅ Already logged in to ${DOMAIN}.\n${modeText()}` +
+            (clear
+              ? ''
+              : "\n⚠️ Shopee's anti-bot check is still blocking this session, so calls stay paused. " +
+                'Ask the user to solve the captcha in the browser window, then call login again.')
+          );
         }
         if (process.env.SHOPEE_HEADLESS === 'true') {
           return (
@@ -172,6 +179,7 @@ export function registerStatusTools(server: McpServer): void {
           });
         });
 
+        // The sign-in page loaded and the user got through it.
         if (ok) resetCooldown();
         setLoggedIn(ok);
         return ok

@@ -51,11 +51,13 @@ function startCooldown(): void {
   cooldownUntil = Date.now() + COOLDOWN_MS;
 }
 
+// Addressed to the person, not the agent: only they can solve a captcha, and an
+// agent told to "call login" does so at once without anything being solved.
 const SOLVE_CAPTCHA_HINT =
-  "solve it in the browser window this server opened, then call the `login` tool: it sees you're " +
-  'still signed in and lifts the pause.';
+  'Ask the user to solve it in the browser window this server opened. When they say it is done, ' +
+  '`login` checks that Shopee loads again and ends the pause.';
 
-/** Lift the pause early, e.g. once the person has solved the captcha. */
+/** End the pause. For callers that have seen Shopee load a page since it started. */
 export function resetCooldown(): void {
   timeoutsInARow = 0;
   cooldownUntil = 0;
@@ -67,8 +69,8 @@ export function assertNotCoolingDown(): void {
   if (left <= 0) return;
   const at = new Date(cooldownUntil).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   throw new ShopeeAPIError(
-    `Paused after Shopee's anti-bot check fired; retrying now would only prolong the block. ` +
-      `Try again in ${Math.ceil(left / 60000)} min (after ${at}). If Shopee is showing a captcha, ` +
+    `Paused after Shopee's anti-bot check fired. Retrying now would only make the block last longer. ` +
+      `Try again in ${Math.ceil(left / 60000)} min (after ${at}). If Shopee is showing a captcha: ` +
       SOLVE_CAPTCHA_HINT,
   );
 }
@@ -109,7 +111,7 @@ export async function checkShopeeJson(
     if (!(await checkLogin())) throw new ShopeeAuthRequiredError();
     startCooldown();
     throw new ShopeeAPIError(
-      `Shopee's anti-bot check wants a captcha solved (error ${ANTIBOT_ERROR}, ${apiMatch}). To go on, ` +
+      `Shopee's anti-bot check wants a captcha solved (error ${ANTIBOT_ERROR}, ${apiMatch}). ` +
         SOLVE_CAPTCHA_HINT,
     );
   }
@@ -223,6 +225,22 @@ export async function collectedJson<T>(
   const hit = find();
   if (hit) await checkShopeeJson(hit.json, apiMatch);
   return hit?.json as T | undefined;
+}
+
+/**
+ * End the anti-bot pause if Shopee serves a page again. Loads the home page and
+ * reads the category tree it fetches: a clean answer ends the pause, a blocked
+ * or missing one leaves it running. With no pause it loads nothing.
+ */
+export function endCooldownIfClear(capture: CaptureFn = captureJson): Promise<boolean> {
+  return inTurn(async () => {
+    if (cooldownUntil <= Date.now()) return true;
+    const apiMatch = 'pages/get_category_tree';
+    const json = await capture(shopeeUrl('/'), { apiMatch, timeoutMs: 30000 }).catch(() => null);
+    if (!json || (json as { error?: number | null }).error) return false;
+    resetCooldown();
+    return true;
+  });
 }
 
 /** Build an absolute Shopee URL from a path. */

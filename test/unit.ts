@@ -67,6 +67,7 @@ import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { buildVariantRows, parseBudgetMs, stockLookupLabels } from '../src/tools/variants.js';
 import {
   shopeeCapture,
+  endCooldownIfClear,
   checkShopeeJson,
   collectedJson,
   requireLogin,
@@ -1600,6 +1601,39 @@ test('calls already queued for the page do not load it once the pause starts', a
   assert.deepEqual(
     results.map((r) => r.status === 'rejected' && /captcha|Paused after/.test(String(r.reason))),
     [true, true, true],
+  );
+});
+
+test('the pause ends early only once Shopee serves a page again', async () => {
+  const blocked = { capture: async () => ({ error: 90309999 }), checkLogin: loggedIn };
+  let loads = 0;
+  const load = (answer: () => Promise<unknown>) => () => (loads++, answer());
+
+  assert.equal(await endCooldownIfClear(load(async () => ({ error: 0 }))), true);
+  assert.equal(loads, 0, 'with no pause there is nothing to check');
+
+  await assert.rejects(() => shopeeCapture('https://x', 'pdp', blocked), /captcha/);
+  assert.equal(await endCooldownIfClear(load(async () => ({ error: 90309999 }))), false);
+  assert.equal(
+    await endCooldownIfClear(
+      load(async () => {
+        throw new Error('Timeout 30000ms exceeded');
+      }),
+    ),
+    false,
+  );
+  assert.throws(assertNotCoolingDown, /Paused after/, 'still blocked, so still paused');
+
+  assert.equal(await endCooldownIfClear(load(async () => ({ error: 0, data: {} }))), true);
+  assert.doesNotThrow(assertNotCoolingDown);
+  assert.equal(loads, 3);
+});
+
+test('the pause tells the user to solve the captcha, not the agent to call a tool first', () => {
+  const blocked = { capture: async () => ({ error: 90309999 }), checkLogin: loggedIn };
+  return assert.rejects(
+    () => shopeeCapture('https://x', 'pdp', blocked),
+    /Ask the user to solve it in the browser window/,
   );
 });
 
