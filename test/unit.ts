@@ -7,15 +7,10 @@
 import assert from 'node:assert/strict';
 import { flattenSearchItems } from '../src/tools/search.js';
 import { formatPrice } from '../src/utils/price.js';
-import {
-  parseProductUrl,
-  priceText,
-  resolveProductIds,
-  specLines,
-  shippingLines,
-  sellerLines,
-} from '../src/tools/product.js';
+import { priceText, specLines, shippingLines, sellerLines } from '../src/tools/product.js';
 import { buildSearchPath } from '../src/tools/search.js';
+import { parseProductUrl, requireProductIds } from '../src/tools/shared.js';
+import { ToolError, withErrorHandling } from '../src/utils/errors.js';
 import { starBreakdown, formatReview } from '../src/tools/reviews.js';
 import { formatDuration, formatShop } from '../src/tools/shop.js';
 import { collectFlashItems, flashStockText, formatTime } from '../src/tools/flashsale.js';
@@ -40,7 +35,7 @@ import {
 import type { RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { buildVariantRows, stockLookupLabels } from '../src/tools/variants.js';
 import { shopeeCapture, requireLogin, ShopeeAuthRequiredError } from '../src/api/client.js';
-import { cache } from '../src/utils/cache.js';
+import { cached } from '../src/utils/cache.js';
 import { regionFor } from '../src/browser/session.js';
 import type { SearchItem, ItemBasic, PdpModel, PdpItem, Rating } from '../src/api/types.js';
 
@@ -426,17 +421,29 @@ test('parseProductUrl: returns null for an unrelated URL', () => {
 
 // ─── cache ──────────────────────────────────────────────────────────────────
 
-test('cache: set/get round-trips within TTL', () => {
-  cache.set('unit-test-key', 'value');
-  assert.equal(cache.get('unit-test-key'), 'value');
+test('cached: answers a repeat within the TTL without running again', async () => {
+  let runs = 0;
+  const run = () => cached(['unit', 'repeat'], async () => `run ${++runs}`);
+  assert.equal(await run(), 'run 1');
+  assert.equal(await run(), 'run 1');
 });
 
-test('cache: get returns undefined for a missing key', () => {
-  assert.equal(cache.get('never-set-key'), undefined);
+test('cached: different key parts do not share an answer', async () => {
+  assert.equal(await cached(['unit', 'a', 1], async () => 'one'), 'one');
+  assert.equal(await cached(['unit', 'a', 2], async () => 'two'), 'two');
 });
 
-test('cache: key() joins parts with ":"', () => {
-  assert.equal(cache.key('search', 'shoes', 1, 20, 'relevance'), 'search:shoes:1:20:relevance');
+test('cached: an expired answer is recomputed', async () => {
+  let runs = 0;
+  const run = () => cached(['unit', 'expired'], async () => `run ${++runs}`, -1);
+  await run();
+  assert.equal(await run(), 'run 2');
+});
+
+test('cached: a failure is not remembered', async () => {
+  const key = ['unit', 'failure'];
+  await assert.rejects(() => cached(key, () => Promise.reject(new Error('boom'))));
+  assert.equal(await cached(key, async () => 'recovered'), 'recovered');
 });
 
 // ─── regionFor (locale/timezone by domain) ──────────────────────────────────
@@ -591,16 +598,32 @@ test('buildSearchPath: officialMallOnly=false adds no param', () => {
 
 // ─── product detail enrichment ───────────────────────────────────────────────
 
-test('resolveProductIds: prefers explicit ids, falls back to the URL', () => {
-  assert.deepEqual(resolveProductIds('1', '2', 'https://shopee.co.id/product/3/4'), {
+test('requireProductIds: prefers explicit ids, falls back to the URL', () => {
+  const url = 'https://shopee.co.id/product/3/4';
+  assert.deepEqual(requireProductIds({ shopId: '1', itemId: '2', url }), {
     shopId: '1',
     itemId: '2',
   });
-  assert.deepEqual(resolveProductIds(undefined, '2', 'https://shopee.co.id/product/3/4'), {
-    shopId: '3',
-    itemId: '4',
+  assert.deepEqual(requireProductIds({ itemId: '2', url }), { shopId: '3', itemId: '4' });
+});
+
+test('requireProductIds: rejects input that identifies no product', () => {
+  assert.throws(() => requireProductIds({}), ToolError);
+  assert.throws(() => requireProductIds({ shopId: '1' }), ToolError);
+  assert.throws(() => requireProductIds({ url: 'https://shopee.co.id/flash_sale' }), ToolError);
+});
+
+test('withErrorHandling: text on success, an isError result on a throw', async () => {
+  assert.deepEqual(await withErrorHandling(async () => 'ok'), {
+    content: [{ type: 'text', text: 'ok' }],
   });
-  assert.equal(resolveProductIds(), null);
+  assert.deepEqual(
+    await withErrorHandling(() => Promise.reject(new ToolError('Nothing was added.'))),
+    { content: [{ type: 'text', text: '❌ Nothing was added.' }], isError: true },
+  );
+  const crash = await withErrorHandling(() => Promise.reject(new Error('boom')));
+  assert.equal(crash.isError, true);
+  assert.deepEqual(crash.content, [{ type: 'text', text: '❌ Error: boom' }]);
 });
 
 test('specLines: keeps real specs, drops synthetic rows and "-" blanks', () => {

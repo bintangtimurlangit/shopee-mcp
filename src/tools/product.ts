@@ -1,10 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
-import { cache } from '../utils/cache.js';
-import { withErrorHandling, truncate } from '../utils/errors.js';
+import { cached } from '../utils/cache.js';
+import { ToolError, truncate } from '../utils/errors.js';
 import { formatPrice } from '../utils/price.js';
+import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type {
   PdpResponse,
   PdpPriceValue,
@@ -21,29 +21,6 @@ export function priceText(p: PdpPriceValue, currency: string): string {
     return `${formatPrice(p.range_min, currency)} – ${formatPrice(p.range_max, currency)}`;
   }
   return formatPrice(p.single_value, currency);
-}
-
-/** Parse "shopId/itemId" out of a Shopee product URL, if present. */
-export function parseProductUrl(url: string): { shopId: string; itemId: string } | null {
-  // /product/<shopid>/<itemid>  OR  ...-i.<shopid>.<itemid>
-  const m1 = url.match(/\/product\/(\d+)\/(\d+)/);
-  if (m1) return { shopId: m1[1], itemId: m1[2] };
-  const m2 = url.match(/-i\.(\d+)\.(\d+)/);
-  if (m2) return { shopId: m2[1], itemId: m2[2] };
-  return null;
-}
-
-/**
- * Resolve a product from explicit IDs or a URL. Every product-scoped tool takes
- * the same trio of optional inputs, so they share one resolver.
- */
-export function resolveProductIds(
-  shopId?: string,
-  itemId?: string,
-  url?: string,
-): { shopId: string; itemId: string } | null {
-  if (shopId && itemId) return { shopId, itemId };
-  return url ? parseProductUrl(url) : null;
 }
 
 /**
@@ -115,57 +92,27 @@ export function sellerLines(shop: PdpShop | null | undefined): string[] {
 }
 
 export function registerProductTools(server: McpServer): void {
-  server.tool(
+  tool(
+    server,
     'get_product_detail',
-    'Get details for a Shopee product: title, price (and discount), brand, condition, category, rating, stock, specs, ' +
-      'shipping (origin, fee, free-shipping threshold, delivery estimate), seller summary, and description. ' +
-      'Provide the numeric shopId + itemId (from search_products), or a full product URL.',
     {
-      shopId: z
-        .string()
-        .optional()
-        .describe('Numeric shop ID (from search_products URL / results)'),
-      itemId: z.string().optional().describe('Numeric item/product ID (the 🆔 in search_products)'),
-      url: z
-        .string()
-        .url()
-        .optional()
-        .describe('Full product URL, e.g. https://shopee.co.id/product/78730497/47060432055'),
+      description:
+        'Get details for a Shopee product: title, price (and discount), brand, condition, category, rating, stock, specs, ' +
+        'shipping (origin, fee, free-shipping threshold, delivery estimate), seller summary, and description. ' +
+        'Provide the numeric shopId + itemId (from search_products), or a full product URL.',
+      inputSchema: productArgs,
+      annotations: READ_ONLY,
     },
-    { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-    async ({ shopId, itemId, url }) => {
-      return withErrorHandling(async () => {
-        const ids = resolveProductIds(shopId, itemId, url);
-        if (!ids) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text: '❌ Please provide both `shopId` and `itemId`, or a full product `url`.',
-              },
-            ],
-          };
-        }
-
-        const { shopId: sid, itemId: iid } = ids;
-        const cacheKey = cache.key('product', sid, iid);
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text', text: cached }] };
-
-        const pageUrl = shopeeUrl(`/product/${sid}/${iid}`);
+    async (args) => {
+      const { shopId, itemId } = requireProductIds(args);
+      return cached(['product', shopId, itemId], async () => {
+        const pageUrl = shopeeUrl(`/product/${shopId}/${itemId}`);
         const data = await shopeeCapture<PdpResponse>(pageUrl, 'pdp/get_pc');
 
         const item = data.data?.item;
         const pp = data.data?.product_price;
         if (!item || !pp) {
-          return {
-            content: [
-              {
-                type: 'text',
-                text: '❌ Could not read product data. Check the shopId/itemId or URL.',
-              },
-            ],
-          };
+          throw new ToolError('Could not read product data. Check the shopId/itemId or URL.');
         }
 
         // Shopee omits the currency on some regions' responses; fall back to the
@@ -233,10 +180,7 @@ export function registerProductTools(server: McpServer): void {
           );
         }
         lines.push('', `🔗 ${BASE_URL}/product/${item.shop_id}/${item.item_id}`);
-
-        const text = lines.join('\n');
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text', text }] };
+        return lines.join('\n');
       });
     },
   );

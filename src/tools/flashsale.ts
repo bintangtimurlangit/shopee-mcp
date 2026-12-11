@@ -1,11 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
 import { ShopeeAPIError, requireLogin, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY, TIMEZONE, captureAll, waitForCollected } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
-import { cache } from '../utils/cache.js';
-import { withErrorHandling } from '../utils/errors.js';
+import { cached } from '../utils/cache.js';
 import { formatPrice } from '../utils/price.js';
+import { limitArg, tool } from './shared.js';
 import type { FlashSaleItem, FlashSaleSession } from '../api/types.js';
 
 const SESSIONS_API = 'flash_sale/get_all_sessions';
@@ -56,26 +55,19 @@ export function flashStockText(it: FlashSaleItem): string {
 }
 
 export function registerFlashSaleTools(server: McpServer): void {
-  server.tool(
+  tool(
+    server,
     'get_flash_sale',
-    'Show Shopee’s current Flash Sale: the active session’s time window, upcoming sessions, and the deals — ' +
-      'flash price vs. original price, discount, how much of the flash stock is claimed, and product URLs.',
     {
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(60)
-        .default(20)
-        .describe('Max deals to list, 1-60 (default: 20). More deals take longer to load.'),
+      description:
+        'Show Shopee’s current Flash Sale: the active session’s time window, upcoming sessions, and the deals — ' +
+        'flash price vs. original price, discount, how much of the flash stock is claimed, and product URLs. ' +
+        'More deals take longer to load.',
+      inputSchema: { limit: limitArg(60, 20, 'deals to list') },
+      annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: true },
     },
-    { readOnlyHint: true, idempotentHint: false, openWorldHint: true },
-    async ({ limit }) => {
-      return withErrorHandling(async () => {
-        const cacheKey = cache.key('flash', limit);
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text' as const, text: cached }] };
-
+    ({ limit }) =>
+      cached(['flash', limit], async () => {
         await requireLogin();
         // The page fetches deals in batches of ~16 as they scroll into view.
         const collected = await captureAll(shopeeUrl('/flash_sale'), {
@@ -139,10 +131,7 @@ export function registerFlashSaleTools(server: McpServer): void {
           lines.push('', `ℹ️ Only ${shown.length} deals loaded within the time budget.`);
         }
 
-        const text = lines.join('\n');
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text' as const, text }] };
-      });
-    },
+        return lines.join('\n');
+      }),
   );
 }

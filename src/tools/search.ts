@@ -2,9 +2,9 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY } from '../browser/session.js';
-import { cache } from '../utils/cache.js';
-import { withErrorHandling } from '../utils/errors.js';
+import { cached } from '../utils/cache.js';
 import { formatPrice } from '../utils/price.js';
+import { READ_ONLY, limitArg, tool } from './shared.js';
 import type { SearchItemsResponse, SearchItem, ItemBasic, SearchResult } from '../api/types.js';
 
 /** Normalise a legacy `item_basic` card. */
@@ -203,84 +203,66 @@ export function buildSearchPath(
 }
 
 export function registerSearchTools(server: McpServer): void {
-  server.tool(
+  tool(
+    server,
     'search_products',
-    'Search for products on Shopee by keyword, with sorting, filters (price range, minimum rating, seller location, Shopee Mall only) and pagination. ' +
-      'Returns product names, prices, sold counts, ratings, seller location, product IDs, and direct URLs. ' +
-      'Requires a one-time login (run `npm run login`) because Shopee blocks anonymous requests.',
     {
-      query: z.string().min(1).describe('The search query, e.g. "laptop gaming", "sepatu nike"'),
-      page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(60)
-        .default(20)
-        .describe('Max results to show from the page, 1-60 (default: 20)'),
-      sort: z
-        .enum(['relevance', 'newest', 'top_sales', 'price_low', 'price_high'])
-        .default('relevance')
-        .describe('Sort order (default: relevance)'),
-      minPrice: z
-        .number()
-        .min(0)
-        .optional()
-        .describe('Minimum price in whole currency units, e.g. 200000 for Rp200.000'),
-      maxPrice: z.number().min(0).optional().describe('Maximum price in whole currency units'),
-      minRating: z
-        .number()
-        .int()
-        .min(1)
-        .max(5)
-        .optional()
-        .describe('Only products rated at least this many stars (1-5)'),
-      location: z
-        .string()
-        .optional()
-        .describe('Seller location as Shopee names it, e.g. "DKI Jakarta", "Jawa Barat"'),
-      officialMallOnly: z
-        .boolean()
-        .optional()
-        .describe('Only products from Shopee Mall (official) shops'),
+      description:
+        'Search for products on Shopee by keyword, with sorting, filters (price range, minimum rating, seller location, Shopee Mall only) and pagination. ' +
+        'Returns product names, prices, sold counts, ratings, seller location, product IDs, and direct URLs. ' +
+        'Requires a one-time login (run `npm run login`) because Shopee blocks anonymous requests.',
+      inputSchema: {
+        query: z.string().min(1).describe('The search query, e.g. "laptop gaming", "sepatu nike"'),
+        page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),
+        limit: limitArg(60, 20, 'results to show from the page'),
+        sort: z
+          .enum(['relevance', 'newest', 'top_sales', 'price_low', 'price_high'])
+          .default('relevance')
+          .describe('Sort order (default: relevance)'),
+        minPrice: z
+          .number()
+          .min(0)
+          .optional()
+          .describe('Minimum price in whole currency units, e.g. 200000 for Rp200.000'),
+        maxPrice: z.number().min(0).optional().describe('Maximum price in whole currency units'),
+        minRating: z
+          .number()
+          .int()
+          .min(1)
+          .max(5)
+          .optional()
+          .describe('Only products rated at least this many stars (1-5)'),
+        location: z
+          .string()
+          .optional()
+          .describe('Seller location as Shopee names it, e.g. "DKI Jakarta", "Jawa Barat"'),
+        officialMallOnly: z
+          .boolean()
+          .optional()
+          .describe('Only products from Shopee Mall (official) shops'),
+      },
+      annotations: READ_ONLY,
     },
-    { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-    async ({ query, page, limit, sort, ...filters }) => {
-      return withErrorHandling(async () => {
-        const cacheKey = cache.key('search', query, page, limit, sort, JSON.stringify(filters));
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text', text: cached }] };
-
+    ({ query, page, limit, sort, ...filters }) =>
+      cached(['search', query, page, limit, sort, JSON.stringify(filters)], async () => {
         const searchUrl = shopeeUrl(buildSearchPath(query, page, sort, filters));
         const data = await shopeeCapture<SearchItemsResponse>(searchUrl, 'search/search_items');
 
         const items = flattenSearchItems(data.items);
         if (items.length === 0) {
           const filtered = Object.values(filters).some((v) => v !== undefined);
-          return {
-            content: [
-              {
-                type: 'text',
-                text:
-                  `No products found for "${query}"` +
-                  (filtered
-                    ? ' with these filters. Try loosening them.'
-                    : '. Try a different keyword.'),
-              },
-            ],
-          };
+          return (
+            `No products found for "${query}"` +
+            (filtered ? ' with these filters. Try loosening them.' : '. Try a different keyword.')
+          );
         }
-
-        const text = formatResultList(items, {
+        return formatResultList(items, {
           title: `🛒 Search Results for "${query}"`,
           page,
           limit,
           totalCount: data.total_count ?? 0,
           nomore: data.nomore,
         });
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text', text }] };
-      });
-    },
+      }),
   );
 }

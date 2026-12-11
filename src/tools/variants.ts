@@ -2,10 +2,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, CURRENCY, captureWithSelections } from '../browser/session.js';
-import { cache } from '../utils/cache.js';
-import { withErrorHandling } from '../utils/errors.js';
+import { cached } from '../utils/cache.js';
+import { ToolError } from '../utils/errors.js';
 import { formatPrice } from '../utils/price.js';
-import { optionTiers, resolveProductIds } from './product.js';
+import { optionTiers } from './product.js';
+import { READ_ONLY, productArgs, requireProductIds, tool } from './shared.js';
 import type { PdpItem, PdpModel, PdpResponse, SelectVariationResponse } from '../api/types.js';
 
 /** Clicking every option on a long list costs a round trip each; keep it sane. */
@@ -67,43 +68,29 @@ function stockLabel(r: VariantRow): string {
 }
 
 export function registerVariantTools(server: McpServer): void {
-  server.tool(
+  tool(
+    server,
     'get_product_variants',
-    'List every variant (model) of a Shopee product: exact model IDs, variant names, and per-variant prices. ' +
-      'Use the model ID to refer to one specific variant of a multi-option listing. ' +
-      'Set includeStock=true to also fetch exact stock counts (slower — Shopee only reveals them one variant at a time).',
     {
-      shopId: z.string().optional().describe('Numeric shop ID (from search_products)'),
-      itemId: z.string().optional().describe('Numeric item/product ID (from search_products)'),
-      url: z.string().url().optional().describe('Full product URL, as an alternative to the IDs'),
-      includeStock: z
-        .boolean()
-        .default(false)
-        .describe(
-          'Fetch exact per-variant stock counts. Off by default because it costs a round trip ' +
-            'per variant; when off, each variant is reported as in/out of stock.',
-        ),
+      description:
+        'List every variant (model) of a Shopee product: exact model IDs, variant names, and per-variant prices. ' +
+        'Use the model ID to refer to one specific variant of a multi-option listing. ' +
+        'Set includeStock=true to also fetch exact stock counts (slower — Shopee only reveals them one variant at a time).',
+      inputSchema: {
+        ...productArgs,
+        includeStock: z
+          .boolean()
+          .default(false)
+          .describe(
+            'Fetch exact per-variant stock counts. Off by default because it costs a round trip ' +
+              'per variant; when off, each variant is reported as in/out of stock.',
+          ),
+      },
+      annotations: READ_ONLY,
     },
-    { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-    async ({ shopId, itemId, url, includeStock }) => {
-      return withErrorHandling(async () => {
-        const ids = resolveProductIds(shopId, itemId, url);
-        if (!ids) {
-          return {
-            content: [
-              {
-                type: 'text' as const,
-                text: '❌ Please provide both `shopId` and `itemId`, or a full product `url`.',
-              },
-            ],
-          };
-        }
-
-        const { shopId: sid, itemId: iid } = ids;
-        const cacheKey = cache.key('variants', sid, iid, includeStock);
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text' as const, text: cached }] };
-
+    async ({ includeStock, ...product }) => {
+      const { shopId: sid, itemId: iid } = requireProductIds(product);
+      return cached(['variants', sid, iid, includeStock], async () => {
         const pageUrl = shopeeUrl(`/product/${sid}/${iid}`);
 
         let data: PdpResponse;
@@ -132,29 +119,16 @@ export function registerVariantTools(server: McpServer): void {
 
         const item = data.data?.item;
         if (!item) {
-          return {
-            content: [
-              {
-                type: 'text' as const,
-                text: '❌ Could not read product data. Check the shopId/itemId or URL.',
-              },
-            ],
-          };
+          throw new ToolError('Could not read product data. Check the shopId/itemId or URL.');
         }
 
         const rows = buildVariantRows(item.models, stockByName);
         const tiers = optionTiers(item);
         if (rows.length === 0 || tiers.length === 0) {
-          return {
-            content: [
-              {
-                type: 'text' as const,
-                text:
-                  `📦 **${item.title}**\n\nThis listing has no variants — it is sold as a single option.\n` +
-                  `Use get_product_detail for its price and stock.`,
-              },
-            ],
-          };
+          return (
+            `📦 **${item.title}**\n\nThis listing has no variants — it is sold as a single option.\n` +
+            `Use get_product_detail for its price and stock.`
+          );
         }
 
         const currency = item.currency || CURRENCY;
@@ -203,9 +177,7 @@ export function registerVariantTools(server: McpServer): void {
 
         lines.push('', `🔗 ${BASE_URL}/product/${item.shop_id}/${item.item_id}`);
 
-        const text = lines.join('\n');
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text' as const, text }] };
+        return lines.join('\n');
       });
     },
   );

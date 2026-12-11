@@ -1,41 +1,40 @@
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ShopeeAPIError, ShopeeAuthRequiredError } from '../api/client.js';
 import { setLoggedIn } from '../account-mode.js';
 
 /**
- * Wraps a tool handler to return a clean MCP error content block
- * instead of throwing and crashing the server.
+ * A failure to show the user as written: bad input, or an outcome such as
+ * "nothing was added". Anything else thrown is reported as an unexpected error.
  */
-export async function withErrorHandling(
-  fn: () => Promise<{ content: Array<{ type: 'text'; text: string }> }>,
-): Promise<{ content: Array<{ type: 'text'; text: string }> }> {
+export class ToolError extends Error {}
+
+function errorText(err: unknown): string {
+  if (err instanceof ShopeeAuthRequiredError) {
+    // The session is gone: fall back to read-only mode until it's back.
+    setLoggedIn(false);
+    return (
+      '🔒 Not signed in to Shopee.\n\n' +
+      'Shopee blocks anonymous product requests. Run this once in the project folder:\n' +
+      '`npm run login`\n\n' +
+      'A Chromium window opens — log into your Shopee account, then come back and press Enter. ' +
+      'The session is saved and reused; retry your request afterwards.'
+    );
+  }
+  if (err instanceof ShopeeAPIError) return `❌ Shopee API Error: ${err.message}`;
+  if (err instanceof ToolError) return `❌ ${err.message}`;
+  if (err instanceof Error) return `❌ Error: ${err.message}`;
+  return '❌ Unknown error occurred';
+}
+
+/**
+ * Run a tool handler and wrap its text as an MCP result. A throw becomes an
+ * `isError` result rather than a protocol error, so the model reads the reason.
+ */
+export async function withErrorHandling(fn: () => Promise<string>): Promise<CallToolResult> {
   try {
-    return await fn();
+    return { content: [{ type: 'text', text: await fn() }] };
   } catch (err) {
-    let message: string;
-
-    if (err instanceof ShopeeAuthRequiredError) {
-      // The session is gone: fall back to read-only mode until it's back.
-      setLoggedIn(false);
-      message =
-        '🔒 Not signed in to Shopee.\n\n' +
-        'Shopee blocks anonymous product requests. Run this once in the project folder:\n' +
-        '`npm run login`\n\n' +
-        'A Chromium window opens — log into your Shopee account, then come back and press Enter. ' +
-        'The session is saved and reused; retry your request afterwards.';
-    } else if (err instanceof ShopeeAPIError) {
-      message = `❌ Shopee API Error: ${err.message}`;
-      if (err.statusCode === 429) {
-        message += '\n\n💡 Tip: Rate limited by Shopee. Please wait a moment before retrying.';
-      } else if (err.statusCode && err.statusCode >= 500) {
-        message += '\n\n💡 Tip: Shopee is having a temporary issue. Please retry shortly.';
-      }
-    } else if (err instanceof Error) {
-      message = `❌ Error: ${err.message}`;
-    } else {
-      message = `❌ Unknown error occurred`;
-    }
-
-    return { content: [{ type: 'text', text: message }] };
+    return { content: [{ type: 'text', text: errorText(err) }], isError: true };
   }
 }
 

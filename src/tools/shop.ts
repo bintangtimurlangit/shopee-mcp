@@ -2,9 +2,10 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { shopeeCapture, shopeeUrl } from '../api/client.js';
 import { BASE_URL, captureJson } from '../browser/session.js';
-import { cache } from '../utils/cache.js';
-import { withErrorHandling, truncate } from '../utils/errors.js';
+import { cached } from '../utils/cache.js';
+import { ToolError, truncate } from '../utils/errors.js';
 import { flattenSearchItems, formatResultList } from './search.js';
+import { READ_ONLY, limitArg, numericId, tool } from './shared.js';
 import type { SearchItemsResponse, ShopBase, ShopBaseResponse } from '../api/types.js';
 
 /** Shop listing sort → the shop search page's params (note "pop", not "relevancy"). */
@@ -65,34 +66,29 @@ export function formatShop(s: ShopBase, now: number = Date.now()): string {
 }
 
 export function registerShopTools(server: McpServer): void {
-  server.tool(
+  tool(
+    server,
     'get_shop_info',
-    'Get a Shopee seller’s profile: name, Shopee Mall / Star+ / verified badges, shop rating, product and follower ' +
-      'counts, chat response rate and time, join date, last active, vacation status, and description. ' +
-      'Takes the numeric shopId (shown by search_products / get_product_detail) or the shop’s username.',
     {
-      shopId: z.string().optional().describe('Numeric shop ID'),
-      username: z
-        .string()
-        .optional()
-        .describe('Shop username — the part after the domain in the shop URL'),
+      description:
+        'Get a Shopee seller’s profile: name, Shopee Mall / Star+ / verified badges, shop rating, product and follower ' +
+        'counts, chat response rate and time, join date, last active, vacation status, and description. ' +
+        'Takes the numeric shopId (shown by search_products / get_product_detail) or the shop’s username.',
+      inputSchema: {
+        shopId: numericId('Numeric shop ID').optional(),
+        username: z
+          .string()
+          .optional()
+          .describe('Shop username — the part after the domain in the shop URL'),
+      },
+      annotations: READ_ONLY,
     },
-    { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
     async ({ shopId, username }) => {
-      return withErrorHandling(async () => {
-        const handle = username?.replace(/^@/, '').trim();
-        if (!shopId && !handle) {
-          return {
-            content: [
-              { type: 'text' as const, text: '❌ Please provide a `shopId` or a shop `username`.' },
-            ],
-          };
-        }
+      const handle = username?.replace(/^@/, '').trim();
+      if (!shopId && !handle)
+        throw new ToolError('Please provide a `shopId` or a shop `username`.');
 
-        const cacheKey = cache.key('shop', shopId ?? `@${handle}`);
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text' as const, text: cached }] };
-
+      return cached(['shop', shopId ?? `@${handle}`], async () => {
         const path = shopId ? `/shop/${shopId}` : `/${encodeURIComponent(handle!)}`;
         // Shop profiles are the one read Shopee still serves anonymously, so skip
         // the signed-out fast-fail: this works in read-only mode without a login.
@@ -105,49 +101,33 @@ export function registerShopTools(server: McpServer): void {
           async () => true,
         );
         if (!data.data?.shopid) {
-          return {
-            content: [
-              {
-                type: 'text' as const,
-                text: '❌ Could not read shop data. Check the shopId or username.',
-              },
-            ],
-          };
+          throw new ToolError('Could not read shop data. Check the shopId or username.');
         }
-
-        const text = formatShop(data.data);
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text' as const, text }] };
+        return formatShop(data.data);
       });
     },
   );
 
-  server.tool(
+  tool(
+    server,
     'get_shop_products',
-    'List the products a Shopee shop sells, with sorting and pagination — names, prices, sold counts, ratings, ' +
-      'product IDs, and URLs. Use it to browse one seller’s catalogue after search_products or get_shop_info.',
     {
-      shopId: z.string().min(1).describe('Numeric shop ID'),
-      page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(60)
-        .default(20)
-        .describe('Max results to show from the page, 1-60 (default: 20)'),
-      sort: z
-        .enum(['popular', 'newest', 'top_sales', 'price_low', 'price_high'])
-        .default('popular')
-        .describe('Sort order (default: popular)'),
+      description:
+        'List the products a Shopee shop sells, with sorting and pagination — names, prices, sold counts, ratings, ' +
+        'product IDs, and URLs. Use it to browse one seller’s catalogue after search_products or get_shop_info.',
+      inputSchema: {
+        shopId: numericId('Numeric shop ID'),
+        page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),
+        limit: limitArg(60, 20, 'results to show from the page'),
+        sort: z
+          .enum(['popular', 'newest', 'top_sales', 'price_low', 'price_high'])
+          .default('popular')
+          .describe('Sort order (default: popular)'),
+      },
+      annotations: READ_ONLY,
     },
-    { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
-    async ({ shopId, page, limit, sort }) => {
-      return withErrorHandling(async () => {
-        const cacheKey = cache.key('shop-products', shopId, page, limit, sort);
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text' as const, text: cached }] };
-
+    ({ shopId, page, limit, sort }) =>
+      cached(['shop-products', shopId, page, limit, sort], async () => {
         // /shop/<id>/search redirects here; going direct saves a hop.
         const { sortBy, order } = SHOP_SORT_MAP[sort] ?? SHOP_SORT_MAP.popular;
         const qs = new URLSearchParams({ shop: shopId, page: String(page - 1), sortBy });
@@ -159,26 +139,15 @@ export function registerShopTools(server: McpServer): void {
 
         const items = flattenSearchItems(data.items);
         if (items.length === 0) {
-          return {
-            content: [
-              {
-                type: 'text' as const,
-                text: `No products found for shop \`${shopId}\`${page > 1 ? ` on page ${page}` : ''}.`,
-              },
-            ],
-          };
+          return `No products found for shop \`${shopId}\`${page > 1 ? ` on page ${page}` : ''}.`;
         }
-
-        const text = formatResultList(items, {
+        return formatResultList(items, {
           title: `🏪 Products from shop \`${shopId}\``,
           page,
           limit,
           totalCount: data.total_count ?? 0,
           nomore: data.nomore,
         });
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text' as const, text }] };
-      });
-    },
+      }),
   );
 }
