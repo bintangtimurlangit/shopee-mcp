@@ -1,7 +1,8 @@
 {
   "name": "@bintangtimurlangit/shopee-mcp",
-  "version": "0.3.0",
-  "description": "An MCP server for exploring Shopee — product search and prices via an authenticated browser session. Discovery only, no seller features.",
+  "version": "0.4.0",
+  "mcpName": "io.github.bintangtimurlangit/shopee-mcp",
+  "description": "MCP server that searches Shopee products, prices, reviews and shops through your own signed-in browser. No seller features.",
   "author": "bintangtimurlangit",
   "license": "MIT",
   "type": "module",
@@ -17,23 +18,23 @@
   },
   "homepage": "https://github.com/bintangtimurlangit/shopee-mcp#readme",
   "bin": {
-    "shopee-mcp": "build/index.js",
-    "shopee-mcp-login": "build/login.js"
+    "shopee-mcp": "build/cli.js",
+    "shopee-mcp-login": "build/login-alias.js"
   },
   "scripts": {
     "clean": "node -e \"require('fs').rmSync('build',{recursive:true,force:true})\"",
     "prebuild": "npm run clean",
     "build": "tsc",
-    "login": "tsx src/login.ts",
+    "login": "tsx src/cli.ts login",
     "dev": "tsx watch src/index.ts",
-    "start": "node build/index.js",
-    "typecheck": "tsc --noEmit",
+    "start": "node build/cli.js",
+    "typecheck": "tsc --noEmit && tsc -p test",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "tsx test/smoke.ts",
-    "test:unit": "tsx test/unit.ts",
+    "test:unit": "tsx --test test/unit.ts",
     "prepare": "husky",
     "prepublishOnly": "npm run build"
   },
@@ -42,7 +43,7 @@
     "*.ts": "eslint --fix"
   },
   "files": [
-    "build",
+    "build/**/*.js",
     ".env.example",
     "docs",
     "CHANGELOG.md",
@@ -62,27 +63,26 @@
     "discovery"
   ],
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.29.0",
-    "cloakbrowser": "^0.5.5",
-    "dotenv": "^17.4.2",
-    "playwright": "^1.49.0",
-    "zod": "^3.25.76"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "cloakbrowser": "~0.6.5",
+    "playwright-core": "~1.65.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.1",
-    "@commitlint/config-conventional": "^21.2.0",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
     "@eslint/js": "^10.0.1",
-    "@types/node": "^24.0.0",
-    "eslint": "^10.7.0",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.16.0",
     "eslint-config-prettier": "^10.1.8",
     "husky": "^9.1.7",
-    "lint-staged": "^17.1.0",
-    "prettier": "^3.4.2",
-    "tsx": "^4.23.1",
+    "lint-staged": "^17.7.0",
+    "prettier": "^3.10.2",
+    "tsx": "^4.23.15",
     "typescript": "^5.9.0",
-    "typescript-eslint": "^8.65.0"
+    "typescript-eslint": "^8.75.0"
   },
   "engines": {
-    "node": ">=18.0.0"
+    "node": ">=22.12.0"
   }
 }

@@ -1,7 +1,7 @@
 // ─── Search Types ─────────────────────────────────────────────────────────────
 // Shape of Shopee's /api/v4/search/search_items response (subset we use).
 
-export interface ItemRating {
+interface ItemRating {
   rating_star: number;
   rating_count: number[];
 }
@@ -19,13 +19,10 @@ export interface ItemBasic {
   stock: number;
   sold: number;
   historical_sold: number;
-  liked_count: number;
   discount?: string;
   item_rating: ItemRating;
   shop_location: string;
   is_official_shop: boolean;
-  shopee_verified: boolean;
-  image: string;
 }
 
 // ─── Newer search card shape ────────────────────────────────────────────────
@@ -36,15 +33,24 @@ export interface ItemBasic {
 // Observed live on shopee.com.my; both shapes are handled (see
 // flattenSearchItems), since which one a domain serves can change at any time.
 
-export interface CardDisplayPrice {
+interface CardDisplayPrice {
   /** Real amount × 100000, same scale as the legacy fields. */
   price: number;
   strikethrough_price?: number | null;
   original_price?: number | null;
   discount?: number | null;
+  /** Set when `price` already has a shop voucher taken off: the price without it. */
+  applied_product_promo_price?: number | null;
 }
 
-export interface CardSoldCount {
+/** The shop voucher Shopee has folded into a displayed price. */
+interface ShopVoucherHint {
+  voucher_code?: string | null;
+  /** Amount taken off, × 100000 like prices. */
+  voucher_discount?: number | null;
+}
+
+interface CardSoldCount {
   historical_sold_count?: number | null;
   monthly_sold_count?: number | null;
   /** Pre-formatted by Shopee, e.g. "20k+ sold". */
@@ -52,27 +58,27 @@ export interface CardSoldCount {
   monthly_sold_count_text?: string | null;
 }
 
-export interface CardItemData {
+interface CardItemData {
   itemid?: number;
   shopid?: number;
   item_card_display_price?: CardDisplayPrice | null;
   item_card_display_sold_count?: CardSoldCount | null;
   item_rating?: ItemRating | null;
-  shop_data?: { shop_name?: string | null } | null;
-  shopee_verified?: boolean | null;
+  /** Recommendation feeds put the location here rather than on the displayed asset. */
+  shop_data?: { shop_location?: string | null } | null;
 }
 
-export interface CardDisplayedAsset {
+interface CardDisplayedAsset {
   name?: string | null;
-  image?: string | null;
   shop_location?: string | null;
 }
 
 export interface SearchItem {
-  itemid: number;
-  shopid: number;
+  /** Absent on recommendation-feed cards, which carry the ids in `item_data`. */
+  itemid?: number;
+  shopid?: number;
   /** Null on newer card-shaped results; the product then lives in the fields below. */
-  item_basic: ItemBasic;
+  item_basic?: ItemBasic | null;
   item_data?: CardItemData | null;
   item_card_displayed_asset?: CardDisplayedAsset | null;
   /**
@@ -113,6 +119,8 @@ export interface SearchResult {
   priceMin?: number;
   priceMax?: number;
   priceBeforeDiscount?: number;
+  /** What it costs with the shop's voucher applied, when Shopee advertises one. */
+  priceWithVoucher?: number;
   /** Absent on newer cards — callers fall back to the region's currency. */
   currency?: string;
   ratingStar?: number;
@@ -127,7 +135,7 @@ export interface SearchResult {
 // ─── Product Detail Types ───────────────────────────────────────────────────
 // Subset of /api/v4/pdp/get_pc → data.
 
-export interface PdpCategory {
+interface PdpCategory {
   display_name: string;
 }
 
@@ -150,7 +158,6 @@ export interface PdpModel {
   extinfo?: {
     tier_index?: number[];
     is_pre_order?: boolean;
-    estimated_days?: number;
   } | null;
 }
 
@@ -181,11 +188,9 @@ export interface PdpItem {
   shop_location?: string;
   categories?: PdpCategory[];
   description?: string;
-  image?: string;
   stock?: number | null;
   normal_stock?: number | null;
   historical_sold?: number;
-  global_sold_count?: number;
   is_free_shipping?: boolean;
   is_official_shop?: boolean;
 }
@@ -199,12 +204,16 @@ export interface PdpPriceValue {
 
 export interface PdpProductPrice {
   discount?: number;
+  /** The headline price, which already has the voucher in `final_price_info` taken off. */
   price: PdpPriceValue;
   price_before_discount?: PdpPriceValue;
+  final_price_info?: {
+    final_price_vouchers?: { shop_voucher?: ShopVoucherHint | null } | null;
+  } | null;
 }
 
 /** /api/v4/pdp/get_pc → data.product_review — where the sold/review counts live. */
-export interface PdpProductReview {
+interface PdpProductReview {
   total_rating_count?: number;
   cmt_count?: number;
   /** Human-formatted sold counts, e.g. "355", "1,2rb". */
@@ -234,7 +243,7 @@ export interface PdpAttribute {
   id?: number | null;
 }
 
-export interface PdpChannel {
+interface PdpChannel {
   name: string;
   price?: PdpPriceValue;
   channel_delivery_info?: { edt_text?: string | null } | null;
@@ -251,7 +260,6 @@ export interface PdpShipping {
 export interface PdpShop {
   shopid: number;
   name: string;
-  place?: string;
   rating_star?: number;
   response_rate?: number;
   follower_count?: number;
@@ -266,7 +274,6 @@ export interface PdpShop {
 // Subset of /api/v2/item/get_ratings (reviews are still served from v2).
 
 export interface Rating {
-  cmtid: number;
   rating_star: number;
   comment?: string | null;
   author_username?: string | null;
@@ -303,7 +310,6 @@ export interface RatingsResponse {
 
 export interface ShopBase {
   shopid: number;
-  userid?: number;
   name: string;
   description?: string | null;
   account?: { username?: string } | null;
@@ -331,7 +337,6 @@ export interface ShopBaseResponse {
 // ─── Flash Sale Types ───────────────────────────────────────────────────────
 
 export interface FlashSaleSession {
-  promotionid: number;
   name?: string;
   /** Unix seconds. */
   start_time: number;
@@ -350,6 +355,32 @@ export interface FlashSaleItem {
   stock?: number;
   /** Units allocated to the flash sale in total. */
   flash_sale_stock?: number;
-  promotionid?: number;
   item_rating?: { rating_star?: number } | null;
+}
+
+// ─── Shop Search Types ──────────────────────────────────────────────────────
+// Subset of /api/v4/search/search_user → data.
+
+export interface SearchUser {
+  shopid: number;
+  username?: string | null;
+  shopname?: string | null;
+  follower_count?: number | null;
+  /** Number of listings. */
+  products?: number | null;
+  shop_rating?: number | null;
+  response_rate?: number | null;
+  /** Seconds. */
+  response_time?: number | null;
+  is_official_shop?: boolean | null;
+  /** Star+ (preferred plus) seller. */
+  ps_plus?: boolean | null;
+  /** A few of the shop's listings; the only place a location appears. */
+  items?: Array<{ item_basic?: { shop_location?: string | null } | null }> | null;
+}
+
+export interface SearchUserResponse {
+  error?: number;
+  error_msg?: string;
+  data?: { users?: SearchUser[] | null; total_count?: number | null } | null;
 }

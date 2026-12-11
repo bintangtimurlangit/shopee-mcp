@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. This MCP reads Shopee through a **logged-in browser session**, so a tool can break when Shopee changes its site or anti-bot behavior. Details help a lot.
+        Thanks for the report. This server reads Shopee through a signed-in browser session, so a tool can break when Shopee changes its site or its anti-bot checks. The details below help a lot.
   - type: dropdown
     id: tool
     attributes:
@@ -13,34 +13,39 @@ body:
       options:
         - search_products
         - get_product_detail
-        - Login / session
-        - Other / not sure
+        - get_product_variants
+        - get_product_reviews
+        - Another read tool (say which below)
+        - An account tool (say which below)
+        - login, or the session
+        - install, doctor or another CLI command
+        - Not sure
     validations:
       required: true
   - type: textarea
     id: what-happened
     attributes:
       label: What happened?
-      description: What did you call, what did you expect, and what did you get? Paste the tool's response text (redact anything private).
+      description: What did you call, what did you expect, and what did you get? Paste the tool's response text, with anything private removed.
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: Package version
-      placeholder: 'e.g. 0.1.0'
+      placeholder: 'e.g. 0.4.0'
   - type: input
     id: node
     attributes:
       label: Node.js version
-      placeholder: 'e.g. 20.11.0 (node -v)'
+      placeholder: 'e.g. 22.12.0 (node -v)'
   - type: dropdown
     id: display
     attributes:
       label: Display
       options:
-        - Real display (desktop / WSLg)
-        - Headless server via xvfb-run
+        - A desktop session (including WSLg)
+        - A server without a display, through xvfb-run
     validations:
       required: true
   - type: checkboxes
@@ -48,6 +53,6 @@ body:
     attributes:
       label: Before submitting
       options:
-        - label: I ran `npm run login` and confirmed I'm signed in
+        - label: I ran `npx -y @bintangtimurlangit/shopee-mcp doctor` and included its output
         - label: I ran with `DEBUG=true` and included any relevant output
         - label: I searched existing issues for a duplicate

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.bintangtimurlangit/shopee-mcp",
+  "title": "Shopee",
+  "description": "Explore Shopee products, prices, reviews and shops via your logged-in browser.",
+  "repository": {
+    "url": "https://github.com/bintangtimurlangit/shopee-mcp",
+    "source": "github"
+  },
+  "version": "0.4.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "@bintangtimurlangit/shopee-mcp",
+      "version": "0.4.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "SHOPEE_DOMAIN",
+          "description": "Which regional Shopee site to browse.",
+          "isRequired": false,
+          "format": "string",
+          "default": "shopee.co.id",
+          "choices": [
+            "shopee.co.id",
+            "shopee.com.my",
+            "shopee.sg",
+            "shopee.tw",
+            "shopee.co.th",
+            "shopee.vn",
+            "shopee.ph",
+            "shopee.com.br"
+          ]
+        }
+      ]
+    }
+  ]
+}

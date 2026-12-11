@@ -57,6 +57,9 @@ let discovered: { shopId: string; itemId: string } | null = null;
 // every tool short-circuits to the login prompt regardless of the ids passed.
 const PLACEHOLDER = { shopId: '1', itemId: '1' };
 
+/** A storefront category, taken from get_categories for the same reason. */
+let categoryId = '11044364';
+
 const CHECKS: Check[] = [
   {
     tool: 'search_products',
@@ -69,6 +72,29 @@ const CHECKS: Check[] = [
     },
   },
   {
+    tool: 'get_search_suggestions',
+    args: { query: 'mouse wirel' },
+    expect: ['Search suggestions', 'No suggestions', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_search_suggestions',
+    args: {},
+    expect: ['Trending searches', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_categories',
+    args: {},
+    expect: ['Shopee categories', 'Not signed in to Shopee'],
+    capture: (text) => {
+      categoryId = /🆔 `(\d+)`/.exec(text)?.[1] ?? categoryId;
+    },
+  },
+  {
+    tool: 'browse_category',
+    args: () => ({ categoryId, limit: 3 }),
+    expect: ['products | showing', 'No products listed', 'Not signed in to Shopee'],
+  },
+  {
     tool: 'get_product_detail',
     args: () => discovered ?? PLACEHOLDER,
     expect: ['Price:', 'Could not read product', 'Not signed in to Shopee'],
@@ -77,6 +103,16 @@ const CHECKS: Check[] = [
     tool: 'get_product_variants',
     args: () => discovered ?? PLACEHOLDER,
     expect: ['variant', 'Could not read product', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_recommendations',
+    args: () => ({ ...(discovered ?? PLACEHOLDER), kind: 'similar', limit: 3 }),
+    expect: ['Similar products', 'shows no similar', 'Not signed in to Shopee'],
+  },
+  {
+    tool: 'get_recommendations',
+    args: () => ({ ...(discovered ?? PLACEHOLDER), kind: 'same_shop', limit: 3 }),
+    expect: ['More from the same shop', 'shows no more', 'Not signed in to Shopee'],
   },
   {
     tool: 'get_product_reviews',
@@ -132,10 +168,12 @@ async function main() {
   client.setNotificationHandler(ToolListChangedNotificationSchema, async () => {
     listChanged = true;
   });
+  const startedAt = Date.now();
   await client.connect(transport);
 
   // A logged-in server enables its account tools after a background login check.
   for (let i = 0; i < 60 && !listChanged; i++) await new Promise((r) => setTimeout(r, 500));
+  const readyMs = Date.now() - startedAt;
   const { tools } = await client.listTools();
   const offered = new Set(tools.map((t) => t.name));
   console.log(
@@ -151,6 +189,7 @@ async function main() {
     let text = '';
     let status: 'PASS' | 'FAIL' = 'FAIL';
     let note: string;
+    const callStart = Date.now();
     try {
       const args = typeof check.args === 'function' ? check.args() : check.args;
       const res = (await client.callTool({ name: check.tool, arguments: args })) as {
@@ -175,10 +214,12 @@ async function main() {
     }
 
     if (status === 'FAIL') failures++;
-    console.log(`${status === 'PASS' ? '✅' : '❌'} ${check.tool.padEnd(20)} ${note}`);
+    const ms = `${Date.now() - callStart}ms`.padStart(8);
+    console.log(`${status === 'PASS' ? '✅' : '❌'} ${check.tool.padEnd(20)} ${ms}  ${note}`);
   }
 
   await client.close();
+  console.log(`\n⏱  ready ${readyMs}ms, total ${Date.now() - startedAt}ms`);
   console.log(`\n${failures === 0 ? '✅ All checks passed' : `❌ ${failures} check(s) failed`}\n`);
   process.exit(failures === 0 ? 0 : 1);
 }

@@ -1,11 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { z } from 'zod';
-import { ShopeeAPIError, requireLogin, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, TIMEZONE, captureAll, waitForCollected } from '../browser/session.js';
+import { ShopeeAPIError, collectedJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import { BASE_URL, CURRENCY, TIMEZONE } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
-import { cache } from '../utils/cache.js';
-import { withErrorHandling } from '../utils/errors.js';
-import { formatPrice } from '../utils/price.js';
+import { cached } from '../utils/cache.js';
+import { formatCount, formatDateTime, formatPrice } from '../utils/format.js';
+import { limitArg, tool } from './shared.js';
 import type { FlashSaleItem, FlashSaleSession } from '../api/types.js';
 
 const SESSIONS_API = 'flash_sale/get_all_sessions';
@@ -34,71 +33,46 @@ export function collectFlashItems(collected: CollectedResponse[]): FlashSaleItem
   return out;
 }
 
-/** "29 Sep 18:00" in the storefront's timezone. */
-export function formatTime(unixSeconds: number, timeZone: string = TIMEZONE): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    day: 'numeric',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(unixSeconds * 1000));
-}
-
 /** "7 of 600 sold" — how much of the flash allocation is gone. */
 export function flashStockText(it: FlashSaleItem): string {
   if (!it.flash_sale_stock || it.stock === undefined) return '';
   const sold = Math.max(0, it.flash_sale_stock - it.stock);
   return it.stock === 0
     ? '🔥 Sold out'
-    : `📦 ${sold.toLocaleString('id-ID')}/${it.flash_sale_stock.toLocaleString('id-ID')} claimed`;
+    : `📦 ${formatCount(sold)}/${formatCount(it.flash_sale_stock)} claimed`;
 }
 
 export function registerFlashSaleTools(server: McpServer): void {
-  server.tool(
+  tool(
+    server,
     'get_flash_sale',
-    'Show Shopee’s current Flash Sale: the active session’s time window, upcoming sessions, and the deals — ' +
-      'flash price vs. original price, discount, how much of the flash stock is claimed, and product URLs.',
     {
-      limit: z
-        .number()
-        .int()
-        .min(1)
-        .max(60)
-        .default(20)
-        .describe('Max deals to list, 1-60 (default: 20). More deals take longer to load.'),
+      description:
+        "Show Shopee's current Flash Sale: the session's time window, the upcoming sessions, and the deals with " +
+        'flash price, original price, discount, how much of the flash stock is sold, and product URLs. ' +
+        'A higher `limit` takes longer, because deals load as the page scrolls.',
+      inputSchema: { limit: limitArg(60, 20, 'deals to list') },
+      annotations: { readOnlyHint: true, idempotentHint: false, openWorldHint: true },
     },
-    { readOnlyHint: true, idempotentHint: false, openWorldHint: true },
-    async ({ limit }) => {
-      return withErrorHandling(async () => {
-        const cacheKey = cache.key('flash', limit);
-        const cached = cache.get<string>(cacheKey);
-        if (cached) return { content: [{ type: 'text' as const, text: cached }] };
-
-        await requireLogin();
+    ({ limit }) =>
+      cached(['flash', limit], async () => {
         // The page fetches deals in batches of ~16 as they scroll into view.
-        const collected = await captureAll(shopeeUrl('/flash_sale'), {
+        const { sessions, items } = await shopeeCaptureAll(shopeeUrl('/flash_sale'), {
           apiMatches: [SESSIONS_API, ITEMS_API],
-          interact: async (page, got) => {
-            await waitForCollected(
-              got,
-              (c) => collectFlashItems(c).length >= limit,
-              Math.min(45000, 12000 + limit * 600),
-              () => page.mouse.wheel(0, 900),
-            );
+          until: {
+            done: (c) => collectFlashItems(c).length >= limit,
+            timeoutMs: Math.min(45000, 12000 + limit * 600),
+            scrollPx: 900,
           },
+          interact: async (_page, got) => ({
+            sessions:
+              (await collectedJson<SessionsPayload>(got, SESSIONS_API))?.data?.sessions ?? [],
+            items: collectFlashItems(got),
+          }),
         });
-
-        const sessions =
-          (collected.find((c) => c.url.includes(SESSIONS_API))?.json as SessionsPayload | undefined)
-            ?.data?.sessions ?? [];
-        const items = collectFlashItems(collected);
         if (items.length === 0) {
           throw new ShopeeAPIError(
-            'No flash-sale deals loaded. There may be no active session, or retry — Shopee lazy-loads them.',
-            undefined,
-            ITEMS_API,
+            'No flash-sale deals loaded. There may be no active session. If there is one, retry, since Shopee loads deals only as the page scrolls.',
           );
         }
 
@@ -106,14 +80,16 @@ export function registerFlashSaleTools(server: McpServer): void {
         const lines: string[] = ['⚡ **Shopee Flash Sale**'];
         if (current) {
           lines.push(
-            `🕒 ${current.is_ongoing ? 'Now' : 'Next'}: ${formatTime(current.start_time)} – ${formatTime(current.end_time)} (${TIMEZONE})`,
+            `🕒 ${current.is_ongoing ? 'Now' : 'Next'}: ${formatDateTime(current.start_time, false)} – ${formatDateTime(current.end_time, false)} (${TIMEZONE})`,
           );
         }
         const upcoming = sessions.filter(
           (s) => s !== current && s.start_time > (current?.start_time ?? 0),
         );
         if (upcoming.length) {
-          lines.push(`⏭ Upcoming: ${upcoming.map((s) => formatTime(s.start_time)).join(', ')}`);
+          lines.push(
+            `⏭ Upcoming: ${upcoming.map((s) => formatDateTime(s.start_time, false)).join(', ')}`,
+          );
         }
         lines.push('');
 
@@ -139,10 +115,7 @@ export function registerFlashSaleTools(server: McpServer): void {
           lines.push('', `ℹ️ Only ${shown.length} deals loaded within the time budget.`);
         }
 
-        const text = lines.join('\n');
-        cache.set(cacheKey, text);
-        return { content: [{ type: 'text' as const, text }] };
-      });
-    },
+        return lines.join('\n');
+      }),
   );
 }

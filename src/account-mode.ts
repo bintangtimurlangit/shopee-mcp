@@ -38,11 +38,6 @@ export function registerAccountTool(tool: RegisteredTool): void {
   accountTools.push(tool);
 }
 
-/** Whether account tools are currently offered. */
-export function accountModeActive(): boolean {
-  return active;
-}
-
 /**
  * Show or hide the account tools for a known login state. Cheap and idempotent:
  * only a real change toggles tools (and so notifies the client).

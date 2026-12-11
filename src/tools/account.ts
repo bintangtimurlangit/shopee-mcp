@@ -7,16 +7,19 @@
  */
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { ShopeeAPIError, requireLogin, shopeeCapture, shopeeUrl } from '../api/client.js';
-import { BASE_URL, CURRENCY, TIMEZONE, captureAll, waitForCollected } from '../browser/session.js';
+import {
+  ShopeeAPIError,
+  collectedJson,
+  shopeeCapture,
+  shopeeCaptureAll,
+  shopeeUrl,
+} from '../api/client.js';
+import { BASE_URL, CURRENCY } from '../browser/session.js';
 import type { CollectedResponse } from '../browser/session.js';
 import { registerAccountTool } from '../account-mode.js';
-import { withErrorHandling, truncate } from '../utils/errors.js';
-import { formatPrice } from '../utils/price.js';
-
-function text(t: string) {
-  return { content: [{ type: 'text' as const, text: t }] };
-}
+import { ToolError } from '../utils/errors.js';
+import { formatCount, formatDateTime, formatPrice, truncate } from '../utils/format.js';
+import { limitArg, numericId, tool } from './shared.js';
 
 /** "label_order_completed" → "Order completed". Shopee sends translation keys. */
 export function humanizeLabel(key: string | undefined): string {
@@ -26,19 +29,6 @@ export function humanizeLabel(key: string | undefined): string {
     .replace(/_/g, ' ')
     .trim();
   return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
-/** "29 Sep 2026, 18:00" in the storefront's timezone. */
-export function formatDateTime(unixSeconds: number, timeZone: string = TIMEZONE): string {
-  return new Intl.DateTimeFormat('en-GB', {
-    timeZone,
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(new Date(unixSeconds * 1000));
 }
 
 // ─── orders ──────────────────────────────────────────────────────────────────
@@ -55,8 +45,20 @@ interface OrderItem {
 }
 
 interface OrderCard {
-  shop_info?: { shop_id: number; shop_name?: string };
+  shop_info?: { shop_name?: string };
   product_info?: { item_groups?: Array<{ items?: OrderItem[] }> };
+}
+
+const orderItems = (card: OrderCard): OrderItem[] =>
+  (card.product_info?.item_groups ?? []).flatMap((g) => g.items ?? []);
+
+/** "Name (variant) × 2 — Rp10.000" */
+function orderItemText(it: OrderItem, currency: string): string {
+  const price = it.order_price ?? it.item_price;
+  return (
+    `${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
+    (price !== undefined ? ` · ${formatPrice(price, currency)}` : '')
+  );
 }
 
 interface OrderListDetail {
@@ -108,18 +110,10 @@ export function formatOrder(o: OrderListDetail, index: number): string {
   const status = humanizeLabel(
     o.status?.list_view_status_label?.text ?? o.status?.status_label?.text,
   );
-  const lines = [`${index}. **Order \`${card.order_id}\`** — ${status}`];
+  const lines = [`${index}. **Order \`${card.order_id}\`** · ${status}`];
   for (const c of card.order_list_cards ?? []) {
     if (c.shop_info?.shop_name) lines.push(`   🏪 ${c.shop_info.shop_name}`);
-    for (const g of c.product_info?.item_groups ?? []) {
-      for (const it of g.items ?? []) {
-        const price = it.order_price ?? it.item_price;
-        lines.push(
-          `   • ${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
-            (price !== undefined ? ` — ${formatPrice(price, CURRENCY)}` : ''),
-        );
-      }
-    }
+    lines.push(...orderItems(c).map((it) => `   • ${orderItemText(it, CURRENCY)}`));
   }
   if (card.final_total !== undefined) {
     lines.push(`   💰 Total: ${formatPrice(card.final_total, CURRENCY)}`);
@@ -144,10 +138,7 @@ interface OrderDetail {
     }> | null;
   };
   info_card?: {
-    parcel_cards?: Array<{
-      shop_info?: { shop_name?: string };
-      product_info?: { item_groups?: Array<{ items?: OrderItem[] }> };
-    }>;
+    parcel_cards?: OrderCard[];
     subtotal?: number;
     final_total?: number;
     currency?: string;
@@ -176,16 +167,12 @@ export function formatOrderDetail(orderId: string, d: OrderDetail): string {
   ];
   for (const c of d.info_card?.parcel_cards ?? []) {
     if (c.shop_info?.shop_name) lines.push(`  🏪 ${c.shop_info.shop_name}`);
-    for (const g of c.product_info?.item_groups ?? []) {
-      for (const it of g.items ?? []) {
-        const price = it.order_price ?? it.item_price;
-        lines.push(
-          `  • ${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
-            (price !== undefined ? ` — ${formatPrice(price, currency)}` : '') +
-            ` | 🔗 ${BASE_URL}/product/${it.shop_id}/${it.item_id}`,
-        );
-      }
-    }
+    lines.push(
+      ...orderItems(c).map(
+        (it) =>
+          `  • ${orderItemText(it, currency)} | 🔗 ${BASE_URL}/product/${it.shop_id}/${it.item_id}`,
+      ),
+    );
   }
   if (d.info_card?.final_total !== undefined) {
     lines.push(`  💰 Total paid: ${formatPrice(d.info_card.final_total, currency)}`);
@@ -213,7 +200,7 @@ export function formatOrderDetail(orderId: string, d: OrderDetail): string {
     for (const parcel of parcels) {
       if (parcel.tracking_number) lines.push(`  Tracking no.: ${parcel.tracking_number}`);
       for (const ev of (parcel.tracking_info_list ?? []).slice(0, 6)) {
-        lines.push(`  • ${formatDateTime(ev.ctime)} — ${(ev.description ?? '').trim()}`);
+        lines.push(`  • ${formatDateTime(ev.ctime)} · ${(ev.description ?? '').trim()}`);
       }
     }
   }
@@ -245,9 +232,18 @@ export function voucherBenefit(v: WalletVoucher, currency: string = CURRENCY): s
     return `${v.discount_percentage}% off${v.discount_cap ? ` (max ${formatPrice(v.discount_cap, currency)})` : ''}`;
   }
   if (v.reward_percentage) {
-    return `${v.reward_percentage}% coins cashback${v.reward_cap ? ` (max ${(v.reward_cap / 100000).toLocaleString('id-ID')} coins)` : ''}`;
+    return `${v.reward_percentage}% coins cashback${v.reward_cap ? ` (max ${formatCount(v.reward_cap / 100000)} coins)` : ''}`;
   }
   return 'Discount';
+}
+
+/** Minimum spend, expiry and how much of the voucher's quota is gone. */
+export function voucherTerms(v: WalletVoucher, currency: string = CURRENCY): string[] {
+  return [
+    v.min_spend ? `min. spend ${formatPrice(v.min_spend, currency)}` : 'no min. spend',
+    v.end_time ? `until ${formatDateTime(v.end_time)}` : '',
+    v.percentage_used ? `${v.percentage_used}% used up` : '',
+  ].filter(Boolean);
 }
 
 export function formatVoucher(
@@ -256,12 +252,7 @@ export function formatVoucher(
   currency: string = CURRENCY,
 ): string {
   const scope = v.shop_name || v.icon_text || 'Shopee';
-  const meta = [
-    v.min_spend ? `min. spend ${formatPrice(v.min_spend, currency)}` : 'no min. spend',
-    v.end_time ? `until ${formatDateTime(v.end_time)}` : '',
-    v.percentage_used ? `${v.percentage_used}% used up` : '',
-  ].filter(Boolean);
-  return `${index}. **${voucherBenefit(v, currency)}** — ${scope}${v.voucher_code ? ` | \`${v.voucher_code}\`` : ''}\n   ${meta.join(' | ')}`;
+  return `${index}. **${voucherBenefit(v, currency)}** · ${scope}${v.voucher_code ? ` | \`${v.voucher_code}\`` : ''}\n   ${voucherTerms(v, currency).join(' | ')}`;
 }
 
 // ─── notifications ───────────────────────────────────────────────────────────
@@ -306,228 +297,209 @@ export function formatNotification(a: NotificationAction, index: number): string
 const READ = { readOnlyHint: true, idempotentHint: true, openWorldHint: false } as const;
 
 export function registerAccountTools(server: McpServer): void {
-  const add = (tool: ReturnType<McpServer['tool']>): void => registerAccountTool(tool);
-
-  add(
-    server.tool(
+  registerAccountTool(
+    tool(
+      server,
       'get_orders',
-      '[Experimental, account] List your Shopee orders: status, shop, items, and totals. Filter by tab ' +
-        '(all, to_ship, to_receive, completed, cancelled). Use get_order_detail for tracking.',
       {
-        status: z
-          .enum(['all', 'to_ship', 'to_receive', 'completed', 'cancelled'])
-          .default('all')
-          .describe('Which purchase tab to read (default: all)'),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(30)
-          .default(10)
-          .describe('Max orders, 1-30 (default: 10)'),
+        description:
+          '[Experimental, account] List your Shopee orders: status, shop, items, and totals. Filter by tab ' +
+          '(all, to_ship, to_receive, completed, cancelled). Use get_order_detail for tracking.',
+        inputSchema: {
+          status: z
+            .enum(['all', 'to_ship', 'to_receive', 'completed', 'cancelled'])
+            .default('all')
+            .describe('Which purchase tab to read (default: all)'),
+          limit: limitArg(30, 10, 'orders'),
+        },
+        annotations: READ,
       },
-      READ,
-      async ({ status, limit }) =>
-        withErrorHandling(async () => {
-          await requireLogin();
-          const isOrderList = (c: CollectedResponse): boolean =>
-            c.url.includes('order/get_order_list') ||
-            c.url.includes('order/get_all_order_and_checkout_list');
-          const listIsDone = (c: CollectedResponse[]): boolean => {
-            const lists = c.filter(isOrderList);
-            const last = lists.at(-1)?.json as
-              | {
-                  data?: { details_list?: unknown[] | null };
-                  new_data?: { order_or_checkout_data?: unknown[] | null };
-                }
-              | undefined;
-            const n = (last?.data?.details_list ?? last?.new_data?.order_or_checkout_data ?? [])
-              .length;
-            return lists.length > 0 && n === 0;
-          };
-          // Orders load 5 at a time as the list scrolls.
-          const collected = await captureAll(
-            shopeeUrl(`/user/purchase/?type=${ORDER_TABS[status]}`),
-            {
-              apiMatches: ['order/get_order_list', 'order/get_all_order_and_checkout_list'],
-              interact: async (page, got) => {
-                await waitForCollected(
-                  got,
-                  (c) => collectOrders(c.filter(isOrderList)).length >= limit || listIsDone(c),
-                  Math.min(45000, 10000 + limit * 1200),
-                  () => page.mouse.wheel(0, 1200),
-                );
-              },
-            },
-          );
-          const orders = collectOrders(collected.filter(isOrderList)).slice(0, limit);
-          if (!collected.some(isOrderList)) {
-            throw new ShopeeAPIError('Your order list did not load. Retry in a moment.');
-          }
-          if (orders.length === 0) return text(`🧾 No orders in "${status}".`);
-          return text(
-            [`🧾 **Your orders** — ${status} (${orders.length} shown)`, '']
-              .concat(orders.map((o, i) => formatOrder(o, i + 1)).join('\n\n'))
-              .join('\n'),
-          );
-        }),
-    ),
-  );
-
-  add(
-    server.tool(
-      'get_order_detail',
-      '[Experimental, account] One of your orders in detail: status, items, total paid, payment channel, ' +
-        'timeline, courier, tracking number and latest tracking events. Your address and phone are omitted.',
-      { orderId: z.string().regex(/^\d+$/).describe('Order ID (from get_orders)') },
-      READ,
-      async ({ orderId }) =>
-        withErrorHandling(async () => {
-          const data = await shopeeCapture<{
-            error?: number;
-            error_msg?: string;
-            data?: OrderDetail;
-          }>(shopeeUrl(`/user/purchase/order/${orderId}`), 'order/get_order_detail');
-          if (!data.data) return text(`❌ Could not read order ${orderId}.`);
-          return text(formatOrderDetail(orderId, data.data));
-        }),
-    ),
-  );
-
-  add(
-    server.tool(
-      'get_my_vouchers',
-      '[Experimental, account] Vouchers saved in your voucher wallet: benefit, where it applies, minimum spend, and expiry.',
-      {
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(50)
-          .default(20)
-          .describe('Max vouchers, 1-50 (default: 20)'),
-      },
-      READ,
-      async ({ limit }) =>
-        withErrorHandling(async () => {
-          const data = await shopeeCapture<{
-            error?: number;
-            error_msg?: string;
-            data?: { user_voucher_list?: WalletVoucher[] | null };
-          }>(
-            shopeeUrl('/user/voucher-wallet'),
-            // The v2 list, not the v4 `get_user_voucher_list_meta` fired just before it.
-            'api/v2/voucher_wallet/get_user_voucher_list',
-          );
-          const list = (data.data?.user_voucher_list ?? []).slice(0, limit);
-          if (list.length === 0) return text('🎟 Your voucher wallet is empty.');
-          return text(
-            [`🎟 **Your vouchers** (${list.length} shown)`, '']
-              .concat(list.map((v, i) => formatVoucher(v, i + 1)))
-              .join('\n'),
-          );
-        }),
-    ),
-  );
-
-  add(
-    server.tool(
-      'get_coins',
-      '[Experimental, account] Your Shopee Coins balance and recent coin transactions.',
-      {},
-      READ,
-      async () =>
-        withErrorHandling(async () => {
-          await requireLogin();
-          const got = await captureAll(shopeeUrl('/user/coin'), {
-            apiMatches: ['coin/get_user_coins_summary', 'coin/get_user_coin_transaction_list'],
-            interact: async (_page, c) => {
-              await waitForCollected(c, (x) => x.length >= 2, 20000);
-            },
-          });
-          const summary = got.find((c) => c.url.includes('get_user_coins_summary'))?.json as
-            | { data?: { coin_info?: { available_amount?: number; fe_available_amount?: number } } }
+      async ({ status, limit }) => {
+        const isOrderList = (c: CollectedResponse): boolean =>
+          c.url.includes('order/get_order_list') ||
+          c.url.includes('order/get_all_order_and_checkout_list');
+        const listIsDone = (c: CollectedResponse[]): boolean => {
+          const lists = c.filter(isOrderList);
+          const last = lists.at(-1)?.json as
+            | {
+                data?: { details_list?: unknown[] | null };
+                new_data?: { order_or_checkout_data?: unknown[] | null };
+              }
             | undefined;
-          if (!summary)
-            throw new ShopeeAPIError('Your coin balance did not load. Retry in a moment.');
-          const tx =
-            (
-              got.find((c) => c.url.includes('get_user_coin_transaction_list'))?.json as
-                | {
-                    data?: {
-                      coin_transactions?: Array<{
-                        ctime?: number;
-                        amount?: number;
-                        name?: string;
-                        reason?: string;
-                      }> | null;
-                    };
-                  }
-                | undefined
-            )?.data?.coin_transactions ?? [];
-          // `fe_available_amount` is the display value; fall back to the raw field,
-          // which (like prices) is assumed to be ×100000.
-          const info = summary.data?.coin_info;
-          const balance = info?.fe_available_amount ?? (info?.available_amount ?? 0) / 100000;
-          const lines = [`🪙 **Shopee Coins:** ${balance.toLocaleString('id-ID')}`];
-          if (tx.length) {
-            lines.push('', '**Recent transactions:**');
-            for (const t of tx.slice(0, 10)) {
-              const amt = (t.amount ?? 0) / 100000;
-              lines.push(
-                `  • ${amt > 0 ? '+' : ''}${amt.toLocaleString('id-ID')}${t.name || t.reason ? ` — ${t.name ?? t.reason}` : ''}${t.ctime ? ` (${formatDateTime(t.ctime)})` : ''}`,
-              );
-            }
-          } else {
-            lines.push('No coin transactions yet.');
-          }
-          return text(lines.join('\n'));
-        }),
+          const n = (last?.data?.details_list ?? last?.new_data?.order_or_checkout_data ?? [])
+            .length;
+          return lists.length > 0 && n === 0;
+        };
+        // Orders load 5 at a time as the list scrolls.
+        const lists = await shopeeCaptureAll(
+          shopeeUrl(`/user/purchase/?type=${ORDER_TABS[status]}`),
+          {
+            apiMatches: ['order/get_order_list', 'order/get_all_order_and_checkout_list'],
+            until: {
+              done: (c) => collectOrders(c.filter(isOrderList)).length >= limit || listIsDone(c),
+              timeoutMs: Math.min(45000, 10000 + limit * 1200),
+              scrollPx: 1200,
+            },
+            interact: async (_page, got) => got.filter(isOrderList),
+          },
+        );
+        if (!lists.length) {
+          throw new ShopeeAPIError('Your order list did not load. Retry in a moment.');
+        }
+        const orders = collectOrders(lists).slice(0, limit);
+        if (orders.length === 0) return `🧾 No orders in "${status}".`;
+        return [`🧾 **Your orders** (${status}, ${orders.length} shown)`, '']
+          .concat(orders.map((o, i) => formatOrder(o, i + 1)).join('\n\n'))
+          .join('\n');
+      },
     ),
   );
 
-  add(
-    server.tool(
-      'get_notifications',
-      '[Experimental, account] Your Shopee notifications: order updates, promotions, or Shopee updates.',
+  registerAccountTool(
+    tool(
+      server,
+      'get_order_detail',
       {
-        category: z
-          .enum(['order', 'promotion', 'shopee'])
-          .default('order')
-          .describe('Notification tab (default: order)'),
-        limit: z
-          .number()
-          .int()
-          .min(1)
-          .max(20)
-          .default(10)
-          .describe('Max notifications, 1-20 (default: 10)'),
+        description:
+          '[Experimental, account] One of your orders in detail: status, items, total paid, payment channel, ' +
+          'timeline, courier, tracking number and latest tracking events. Your address and phone are omitted.',
+        inputSchema: { orderId: numericId('Order ID (from get_orders)') },
+        annotations: READ,
       },
-      READ,
-      async ({ category, limit }) =>
-        withErrorHandling(async () => {
-          await requireLogin();
-          const tab = NOTIFICATION_TABS[category];
-          const isTab = (c: CollectedResponse): boolean =>
-            c.url.includes('notification/get_notifications') &&
-            c.url.includes(`action_cate=${tab.cate}`);
-          const got = await captureAll(shopeeUrl(`/user/notifications/${tab.path}`), {
-            apiMatches: ['notification/get_notifications'],
-            interact: async (_page, c) => {
-              await waitForCollected(c, (x) => x.some(isTab), 20000);
-            },
-          });
-          const res = got.find(isTab)?.json as
-            { data?: { actions?: NotificationAction[] | null } } | undefined;
-          if (!res) throw new ShopeeAPIError('Your notifications did not load. Retry in a moment.');
-          const actions = (res.data?.actions ?? []).slice(0, limit);
-          if (actions.length === 0) return text(`🔔 No ${category} notifications.`);
-          return text(
-            [`🔔 **${category.charAt(0).toUpperCase() + category.slice(1)} notifications**`, '']
-              .concat(actions.map((a, i) => formatNotification(a, i + 1)))
-              .join('\n'),
-          );
-        }),
+      async ({ orderId }) => {
+        const data = await shopeeCapture<{
+          error?: number;
+          error_msg?: string;
+          data?: OrderDetail;
+        }>(shopeeUrl(`/user/purchase/order/${orderId}`), 'order/get_order_detail');
+        if (!data.data) throw new ToolError(`Could not read order ${orderId}.`);
+        return formatOrderDetail(orderId, data.data);
+      },
+    ),
+  );
+
+  registerAccountTool(
+    tool(
+      server,
+      'get_my_vouchers',
+      {
+        description:
+          '[Experimental, account] Vouchers saved in your voucher wallet: benefit, where it applies, minimum spend, and expiry.',
+        inputSchema: {
+          limit: limitArg(50, 20, 'vouchers'),
+        },
+        annotations: READ,
+      },
+      async ({ limit }) => {
+        const data = await shopeeCapture<{
+          error?: number;
+          error_msg?: string;
+          data?: { user_voucher_list?: WalletVoucher[] | null };
+        }>(
+          shopeeUrl('/user/voucher-wallet'),
+          // The v2 list, not the v4 `get_user_voucher_list_meta` fired just before it.
+          'api/v2/voucher_wallet/get_user_voucher_list',
+        );
+        const list = (data.data?.user_voucher_list ?? []).slice(0, limit);
+        if (list.length === 0) return '🎟 Your voucher wallet is empty.';
+        return [`🎟 **Your vouchers** (${list.length} shown)`, '']
+          .concat(list.map((v, i) => formatVoucher(v, i + 1)))
+          .join('\n');
+      },
+    ),
+  );
+
+  registerAccountTool(
+    tool(
+      server,
+      'get_coins',
+      {
+        description:
+          '[Experimental, account] Your Shopee Coins balance and recent coin transactions.',
+        inputSchema: {},
+        annotations: READ,
+      },
+      async () => {
+        const { summary, tx } = await shopeeCaptureAll(shopeeUrl('/user/coin'), {
+          apiMatches: ['coin/get_user_coins_summary', 'coin/get_user_coin_transaction_list'],
+          until: { done: (c) => c.length >= 2, timeoutMs: 20000 },
+          interact: async (_page, got) => ({
+            summary: await collectedJson<{
+              data?: { coin_info?: { available_amount?: number; fe_available_amount?: number } };
+            }>(got, 'get_user_coins_summary', {
+              orThrow: new ShopeeAPIError('Your coin balance did not load. Retry in a moment.'),
+            }),
+            tx:
+              (
+                await collectedJson<{
+                  data?: {
+                    coin_transactions?: Array<{
+                      ctime?: number;
+                      amount?: number;
+                      name?: string;
+                      reason?: string;
+                    }> | null;
+                  };
+                }>(got, 'get_user_coin_transaction_list')
+              )?.data?.coin_transactions ?? [],
+          }),
+        });
+        // `fe_available_amount` is the display value; fall back to the raw field,
+        // which (like prices) is assumed to be ×100000.
+        const info = summary.data?.coin_info;
+        const balance = info?.fe_available_amount ?? (info?.available_amount ?? 0) / 100000;
+        const lines = [`🪙 **Shopee Coins:** ${formatCount(balance)}`];
+        if (tx.length) {
+          lines.push('', '**Recent transactions:**');
+          for (const t of tx.slice(0, 10)) {
+            const amt = (t.amount ?? 0) / 100000;
+            lines.push(
+              `  • ${amt > 0 ? '+' : ''}${formatCount(amt)}${t.name || t.reason ? ` · ${t.name ?? t.reason}` : ''}${t.ctime ? ` (${formatDateTime(t.ctime)})` : ''}`,
+            );
+          }
+        } else {
+          lines.push('No coin transactions yet.');
+        }
+        return lines.join('\n');
+      },
+    ),
+  );
+
+  registerAccountTool(
+    tool(
+      server,
+      'get_notifications',
+      {
+        description:
+          '[Experimental, account] Your Shopee notifications: order updates, promotions, or Shopee updates.',
+        inputSchema: {
+          category: z
+            .enum(['order', 'promotion', 'shopee'])
+            .default('order')
+            .describe('Notification tab (default: order)'),
+          limit: limitArg(20, 10, 'notifications'),
+        },
+        annotations: READ,
+      },
+      async ({ category, limit }) => {
+        const tab = NOTIFICATION_TABS[category];
+        const isTab = (c: CollectedResponse): boolean =>
+          c.url.includes('notification/get_notifications') &&
+          c.url.includes(`action_cate=${tab.cate}`);
+        const res = await shopeeCaptureAll(shopeeUrl(`/user/notifications/${tab.path}`), {
+          apiMatches: ['notification/get_notifications'],
+          interact: (_page, got) =>
+            collectedJson<{ data?: { actions?: NotificationAction[] | null } }>(got, isTab, {
+              timeoutMs: 20000,
+              orThrow: new ShopeeAPIError('Your notifications did not load. Retry in a moment.'),
+            }),
+        });
+        const actions = (res.data?.actions ?? []).slice(0, limit);
+        if (actions.length === 0) return `🔔 No ${category} notifications.`;
+        return [`🔔 **${category.charAt(0).toUpperCase() + category.slice(1)} notifications**`, '']
+          .concat(actions.map((a, i) => formatNotification(a, i + 1)))
+          .join('\n');
+      },
     ),
   );
 }

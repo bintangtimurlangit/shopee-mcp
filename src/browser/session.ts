@@ -1,8 +1,9 @@
 import { launchPersistentContext } from 'cloakbrowser';
-import 'dotenv/config';
 import os from 'node:os';
 import path from 'node:path';
-import type { BrowserContext, Page, Response } from 'playwright';
+import { idleTimer } from './idle.js';
+import { envMs } from '../utils/env.js';
+import type { BrowserContext, Page, Response } from 'playwright-core';
 
 // ─── Configuration ────────────────────────────────────────────────────────────
 
@@ -27,6 +28,10 @@ const REGION_DEFAULTS: Record<string, Region> = {
   '.my': { locale: 'en-MY', timezone: 'Asia/Kuala_Lumpur', currency: 'MYR' },
   '.sg': { locale: 'en-SG', timezone: 'Asia/Singapore', currency: 'SGD' },
   '.tw': { locale: 'zh-TW', timezone: 'Asia/Taipei', currency: 'TWD' },
+  '.th': { locale: 'th-TH', timezone: 'Asia/Bangkok', currency: 'THB' },
+  '.vn': { locale: 'vi-VN', timezone: 'Asia/Ho_Chi_Minh', currency: 'VND' },
+  '.ph': { locale: 'en-PH', timezone: 'Asia/Manila', currency: 'PHP' },
+  '.br': { locale: 'pt-BR', timezone: 'America/Sao_Paulo', currency: 'BRL' },
 };
 
 // Falls back to the Indonesian defaults, matching the default SHOPEE_DOMAIN.
@@ -38,8 +43,21 @@ export function regionFor(domain: string): Region {
   return suffix ? REGION_DEFAULTS[suffix] : FALLBACK_REGION;
 }
 
+/** `raw` if it is a valid locale tag, else `fallback`: an invalid one makes every number format throw. */
+export function localeFrom(raw: string | undefined, fallback: string): string {
+  if (!raw?.trim()) return fallback;
+  try {
+    return Intl.getCanonicalLocales(raw.trim())[0] ?? fallback;
+  } catch {
+    process.stderr.write(
+      `[shopee-mcp] SHOPEE_LOCALE "${raw}" is not a valid locale (write it like ${fallback}). Using ${fallback}.\n`,
+    );
+    return fallback;
+  }
+}
+
 const region = regionFor(DOMAIN);
-export const LOCALE = process.env.SHOPEE_LOCALE || region.locale;
+export const LOCALE = localeFrom(process.env.SHOPEE_LOCALE, region.locale);
 export const TIMEZONE = process.env.SHOPEE_TIMEZONE || region.timezone;
 export const CURRENCY = region.currency;
 
@@ -49,8 +67,11 @@ export const PROFILE_DIR =
 // Shopee detects headless even with fingerprint patches, so we run HEADED by
 // default (needs a display: WSLg, a desktop X server, or xvfb for servers).
 // Set SHOPEE_HEADLESS=true only to experiment.
-const HEADLESS = process.env.SHOPEE_HEADLESS === 'true';
+export const HEADLESS = process.env.SHOPEE_HEADLESS === 'true';
 
+// NOTE(audit Bug 6): this Windows Chrome/124 UA contradicts CloakBrowser's own
+// fingerprint (current Chromium, real host platform). Dropping it is probably
+// right but can invalidate saved logins, so it waits for a live check.
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -59,7 +80,7 @@ const USER_AGENT =
 // caller shares one definition of "is debugging on" rather than re-reading env.
 export const DEBUG = process.env.DEBUG === 'true';
 
-function debug(msg: string): void {
+export function debug(msg: string): void {
   if (DEBUG) process.stderr.write(`[shopee-mcp] ${msg}\n`);
 }
 
@@ -68,18 +89,32 @@ function debug(msg: string): void {
 // Shopee gates product data behind per-request anti-fraud signatures that only
 // its own SDK, running in a non-detected browser, can mint. So we drive
 // CloakBrowser (a fingerprint-patched Chromium) against a persistent profile the
-// user logs into once (npm run login). We never hand-craft the signed request —
-// instead we navigate to the relevant page and intercept the response Shopee's
-// app fires (see captureJson).
+// user logs into once (the `login` tool or `shopee-mcp login`). We never
+// hand-craft the signed request — instead we navigate to the relevant page and
+// intercept the response Shopee's app fires (see captureJson).
 
 let contextPromise: Promise<BrowserContext> | null = null;
+// A close in progress. The profile directory is locked until it finishes, so a
+// relaunch has to wait for it.
+let closing: Promise<unknown> = Promise.resolve();
+// A login flow owns the window (see getContext); the idle close leaves it alone.
+let pinned = false;
+
+// Five minutes unless SHOPEE_BROWSER_IDLE_MS says otherwise; 0 means never.
+const IDLE_MS = envMs(process.env.SHOPEE_BROWSER_IDLE_MS, 5 * 60 * 1000);
+/** Wrap anything that uses the browser: it is closed after IDLE_MS without any. */
+const trackActivity = idleTimer(IDLE_MS, () => {
+  if (pinned || !contextPromise) return;
+  debug(`Browser idle for ${IDLE_MS}ms; closing it until the next call`);
+  void closeContext().catch(() => {});
+});
 
 async function createContext(headless: boolean): Promise<BrowserContext> {
   debug(
     `Launching CloakBrowser (headless=${headless}, locale=${LOCALE}, tz=${TIMEZONE}) ` +
       `with profile: ${PROFILE_DIR}`,
   );
-  const ctx = (await launchPersistentContext({
+  return launchPersistentContext({
     userDataDir: PROFILE_DIR,
     headless,
     userAgent: USER_AGENT,
@@ -88,18 +123,40 @@ async function createContext(headless: boolean): Promise<BrowserContext> {
     viewport: { width: 1366, height: 768 },
     humanize: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
-  })) as unknown as BrowserContext;
-  return ctx;
+  });
 }
 
 /**
  * Get the shared browser context, launching it on first use.
- * `headless` overrides the env default (the login flow forces a visible window).
+ *
+ * Passing `headless` is what a login flow does to force a visible window. The
+ * person may take minutes to sign in, so it also holds the window open against
+ * the idle close until closeContext() is called.
  */
-export async function getContext(headless: boolean = HEADLESS): Promise<BrowserContext> {
-  if (!contextPromise) contextPromise = createContext(headless);
+export async function getContext(headless?: boolean): Promise<BrowserContext> {
+  if (headless !== undefined) pinned = true;
+  await closing;
+  if (!contextPromise) {
+    // Forget a failed launch (profile locked by a terminal login, binary download failed)
+    // and a closed window, so the next call relaunches instead of replaying the
+    // same error until the server restarts.
+    const launch = createContext(headless ?? HEADLESS).then(
+      (ctx) => ctx.on('close', forget),
+      (err: unknown) => {
+        forget();
+        throw err;
+      },
+    );
+    function forget(): void {
+      if (contextPromise === launch) contextPromise = null;
+    }
+    contextPromise = launch;
+  }
   return contextPromise;
 }
+
+/** Whether a browser is launched or launching. A failed launch leaves none. */
+export const hasContext = (): boolean => contextPromise !== null;
 
 /** The single reused page. */
 async function getPage(): Promise<Page> {
@@ -111,13 +168,20 @@ async function getPage(): Promise<Page> {
 // ─── Serialized navigation + interception ──────────────────────────────────────
 //
 // A single page is shared across tool calls; serialize access so overlapping
-// calls don't clobber each other's navigation.
+// calls don't clobber each other's navigation. Two primitives cover every tool:
+// captureJson for the one response a page load fires, and captureAll for pages
+// that have to be scrolled or clicked.
 
 let lock: Promise<unknown> = Promise.resolve();
 function withLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = lock.then(fn, fn);
   lock = run.catch(() => {});
-  return run;
+  return trackActivity(() => run);
+}
+
+/** Run `fn` on the shared page under the page lock, e.g. to hold it while a person signs in. */
+export function withPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
+  return withLock(async () => fn(await getPage()));
 }
 
 export interface CaptureOptions {
@@ -158,125 +222,15 @@ export async function captureJson<T>(pageUrl: string, opts: CaptureOptions): Pro
       },
       { timeout: timeoutMs },
     );
+    // If goto throws, nothing awaits `matched`; unhandled, its later timeout
+    // would take the whole server down.
+    matched.catch(() => {});
 
     await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
 
     await matched;
     return json as T;
   });
-}
-
-export interface SelectionOptions<P> {
-  /** Substring identifying the page's main /api/v4 response. */
-  apiMatch: string;
-  /** Substring identifying the response each selection fires. */
-  selectionApiMatch: string;
-  /** Labels to click, derived from the main response. */
-  labelsFrom: (primary: P) => string[];
-  /** Cap on how many selections to click; the rest are left ungathered. */
-  maxSelections?: number;
-  /**
-   * Wall-clock budget for the whole call. Selections stop once it's spent, so a
-   * slow network or a long option list can't push the tool past the ~60s request
-   * timeout most MCP clients default to. Partial results beat a dead request.
-   */
-  deadlineMs?: number;
-  timeoutMs?: number;
-}
-
-/**
- * Like captureJson, but afterwards clicks a set of on-page options and captures
- * the response each one fires — for data Shopee reveals only on interaction
- * (per-variant stock lives in cart_panel/select_variation_pc, never in get_pc).
- *
- * One navigation serves both halves. Clicks go through a plain DOM `click()`
- * rather than Playwright's: CloakBrowser's humanised pointer path first scrolls
- * the element into view, which throws on Shopee's virtualised variant list.
- */
-export async function captureWithSelections<P, S>(
-  pageUrl: string,
-  opts: SelectionOptions<P>,
-): Promise<{ primary: P; selections: Map<string, S> }> {
-  const timeoutMs = opts.timeoutMs ?? 60000;
-  const deadline = Date.now() + (opts.deadlineMs ?? 50000);
-  return withLock(async () => {
-    const page = await getPage();
-
-    const matched = page.waitForResponse(
-      (r: Response) => r.url().includes('/api/v4/') && r.url().includes(opts.apiMatch),
-      { timeout: timeoutMs },
-    );
-    await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-    const primary = (await (await matched).json()) as P;
-
-    const selections = new Map<string, S>();
-    const labels = opts.labelsFrom(primary).slice(0, opts.maxSelections ?? 12);
-    if (labels.length === 0) return { primary, selections };
-
-    // The payload lands before React paints the options; wait for one to exist.
-    await page
-      .waitForFunction(
-        (ls: string[]) =>
-          ls.some((l) =>
-            Array.from(document.querySelectorAll('button')).some(
-              (b) => (b.textContent || '').trim() === l,
-            ),
-          ),
-        labels,
-        { timeout: 30000 },
-      )
-      .catch(() => debug('Variant options never rendered; skipping selections'));
-
-    for (const label of labels) {
-      // Each selection is a full round trip, so check the budget before starting
-      // another rather than discovering mid-flight that we've overrun.
-      const remaining = deadline - Date.now();
-      if (remaining < 6000) {
-        debug(`Selection budget spent; ${selections.size}/${labels.length} gathered`);
-        break;
-      }
-
-      const fired = page
-        .waitForResponse((r: Response) => r.url().includes(opts.selectionApiMatch), {
-          timeout: Math.min(12000, remaining),
-        })
-        .catch(() => null);
-
-      const clicked = await page.evaluate((l: string) => {
-        const b = Array.from(document.querySelectorAll('button')).find(
-          (x) => (x.textContent || '').trim() === l,
-        );
-        if (!b) return false;
-        b.click();
-        return true;
-      }, label);
-
-      if (!clicked) {
-        debug(`No option button for "${label}"`);
-        continue;
-      }
-      const resp = await fired;
-      if (!resp) {
-        debug(`No ${opts.selectionApiMatch} response for "${label}"`);
-        continue;
-      }
-      try {
-        selections.set(label, (await resp.json()) as S);
-      } catch {
-        debug(`Unparsable ${opts.selectionApiMatch} response for "${label}"`);
-      }
-    }
-
-    return { primary, selections };
-  });
-}
-
-/**
- * Run a browser operation against the shared logged-in page, holding the same
- * lock as captureJson so it can't interleave with another tool's navigation.
- */
-export async function withPage<T>(fn: (page: Page) => Promise<T>): Promise<T> {
-  return withLock(async () => fn(await getPage()));
 }
 
 /** One JSON response gathered by captureAll. */
@@ -287,29 +241,41 @@ export interface CollectedResponse {
   json: unknown;
 }
 
-export interface CollectOptions {
+export interface CollectOptions<T> {
   /** A response is collected when its URL contains any of these substrings. */
   apiMatches: string[];
   /**
-   * Drives the page after navigation (scrolling, clicking filters, paging) while
-   * responses keep being collected. `collected` fills in live, so the callback
-   * can wait on it with waitForCollected.
+   * Scroll the page until `done` is satisfied or `timeoutMs` passes, for data
+   * Shopee fetches as it scrolls into view. Without `scrollPx` it only waits.
    */
-  interact?: (page: Page, collected: CollectedResponse[]) => Promise<void>;
+  until?: {
+    done: (collected: CollectedResponse[]) => boolean;
+    timeoutMs: number;
+    scrollPx?: number;
+    /** Time between scrolls (default 500ms). */
+    intervalMs?: number;
+  };
+  /**
+   * Runs after navigation (and `until`), under the page lock, while responses
+   * keep being collected: it reads them, clicks Shopee's own buttons, and
+   * returns the call's result. `collected` fills in live.
+   */
+  interact: (page: Page, collected: CollectedResponse[]) => Promise<T>;
   timeoutMs?: number;
 }
 
 /**
  * Navigate to `pageUrl` and collect every matching API response fired while the
- * page loads and `interact` runs — for data Shopee only fetches on scroll or
- * click (reviews, flash-sale batches), which a single captureJson can't reach.
+ * page loads and is driven, for data Shopee only fetches on scroll or click
+ * (reviews, flash-sale batches, per-variant stock), which a single captureJson
+ * can't reach. Resolves to what `interact` returned and everything collected.
  *
  * Matches any `/api/vN/` path, not just v4: reviews still live on /api/v2.
  */
-export async function captureAll(
+export async function captureAll<T>(
   pageUrl: string,
-  opts: CollectOptions,
-): Promise<CollectedResponse[]> {
+  opts: CollectOptions<T>,
+): Promise<{ value: T; collected: CollectedResponse[] }> {
   const timeoutMs = opts.timeoutMs ?? 60000;
   return withLock(async () => {
     const page = await getPage();
@@ -333,59 +299,189 @@ export async function captureAll(
     page.on('response', onResponse);
     try {
       await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
-      if (opts.interact) await opts.interact(page, collected);
+      const { until } = opts;
+      if (until) {
+        const px = until.scrollPx;
+        await pollUntil(() => until.done(collected), {
+          timeoutMs: until.timeoutMs,
+          intervalMs: until.intervalMs,
+          onTick:
+            px === undefined
+              ? undefined
+              : async () => {
+                  // Wheel events scroll whatever is under the pointer, so keep it over the page.
+                  await page.mouse.move(683, 400);
+                  await page.mouse.wheel(0, px);
+                },
+        });
+      }
+      const value = await opts.interact(page, collected);
       await Promise.all(pending);
+      return { value, collected };
     } finally {
       page.off('response', onResponse);
     }
-    return collected;
   });
 }
 
 /**
- * Poll until `collected` satisfies `done`, or the timeout passes. Resolves to
- * whether it was satisfied; `tick` runs between polls (e.g. to keep scrolling).
+ * Call `check` every `intervalMs` until it holds, `timeoutMs` passes, or
+ * `signal` aborts. Resolves to whether it held; `onTick` runs between checks
+ * (to keep scrolling, or to report progress).
  */
-export async function waitForCollected(
+export async function pollUntil(
+  check: () => boolean | Promise<boolean>,
+  opts: {
+    timeoutMs: number;
+    intervalMs?: number;
+    signal?: AbortSignal;
+    onTick?: (elapsedMs: number) => void | Promise<void>;
+  },
+): Promise<boolean> {
+  const start = Date.now();
+  while (!opts.signal?.aborted) {
+    if (await check()) return true;
+    const elapsed = Date.now() - start;
+    if (elapsed >= opts.timeoutMs) return false;
+    await opts.onTick?.(elapsed);
+    const wait = Math.min(opts.intervalMs ?? 500, opts.timeoutMs - elapsed);
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  return false;
+}
+
+/** pollUntil over the responses a capture has collected so far. */
+export const waitForCollected = (
   collected: CollectedResponse[],
   done: (c: CollectedResponse[]) => boolean,
   timeoutMs: number,
   tick?: () => Promise<void>,
-): Promise<boolean> {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    if (done(collected)) return true;
-    if (tick) await tick();
-    await new Promise((r) => setTimeout(r, 500));
-  }
-  return done(collected);
+): Promise<boolean> => pollUntil(() => done(collected), { timeoutMs, onTick: tick });
+
+// ─── Buttons ──────────────────────────────────────────────────────────────────
+//
+// Clicks are a plain DOM `click()`, not Playwright's: CloakBrowser's humanised
+// pointer first scrolls the element into view, which throws on Shopee's
+// virtualised option lists.
+
+/** A button label to match: a case-insensitive regex source, or what `exactly` returns. */
+export type ButtonPattern = string | { source: string; flags: string };
+
+/**
+ * A pattern for any of `labels`, whole and with its case: option labels come
+ * from the listing, and "m" and "M" can be two different options.
+ */
+export const exactly = (...labels: string[]): ButtonPattern => ({
+  source: labels.map((l) => `^${l.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`).join('|'),
+  flags: '',
+});
+
+const regexOf = (p: ButtonPattern): { source: string; flags: string } =>
+  typeof p === 'string' ? { source: p, flags: 'i' } : p;
+
+/**
+ * Runs in the page. Finds the first <button> whose aria-label or text matches
+ * and, when asked, clicks it unless it is disabled. Top-level on purpose: tsx
+ * wraps nested named functions in a `__name` helper the page doesn't have.
+ */
+function matchButton({
+  source,
+  flags,
+  click,
+}: {
+  source: string;
+  flags: string;
+  click: boolean;
+}): boolean {
+  const re = new RegExp(source, flags);
+  const button = Array.from(document.querySelectorAll('button')).find(
+    (b) =>
+      re.test((b.getAttribute('aria-label') ?? '').trim()) || re.test((b.textContent ?? '').trim()),
+  );
+  if (!button) return false;
+  if (!click) return true;
+  if (button.disabled || button.getAttribute('aria-disabled') === 'true') return false;
+  button.click();
+  return true;
 }
 
-/** Warm the session once (loads Shopee so the anti-fraud SDK initialises). */
-export async function warm(): Promise<void> {
-  await withLock(async () => {
-    const page = await getPage();
-    if (!page.url().includes(DOMAIN)) {
-      debug('Warming session on Shopee homepage…');
-      await page.goto(`${BASE_URL}/`, { waitUntil: 'domcontentloaded', timeout: 45000 });
-      await page.waitForTimeout(3000);
-    }
-  });
+/** Click the button matching `pattern`. */
+export function clickButton(page: Page, pattern: ButtonPattern): Promise<boolean> {
+  return page.evaluate(matchButton, { ...regexOf(pattern), click: true });
+}
+
+/** Whether a matching button rendered in time; payloads land before React paints. */
+export function waitForButton(
+  page: Page,
+  pattern: ButtonPattern,
+  timeoutMs = 30000,
+): Promise<boolean> {
+  return page
+    .waitForFunction(matchButton, { ...regexOf(pattern), click: false }, { timeout: timeoutMs })
+    .then(
+      () => true,
+      () => false,
+    );
+}
+
+/**
+ * Click a button and wait for the `apiMatch` request it fires. A rendered button
+ * can predate React's click handler, and such a click is silently dropped, so a
+ * second attempt is made when nothing fires.
+ *
+ * Resolves to the response, `null` if none fired, or `undefined` if there was no
+ * enabled button to click.
+ */
+export async function clickForResponse(
+  page: Page,
+  pattern: ButtonPattern,
+  apiMatch: string,
+  timeoutMs: number,
+  attempts = 2,
+): Promise<Response | null | undefined> {
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const fired = page
+      .waitForResponse((r: Response) => r.url().includes(apiMatch), { timeout: timeoutMs })
+      .catch(() => null);
+    if (!(await clickButton(page, pattern))) return undefined;
+    const response = await fired;
+    if (response) return response;
+    debug(`No ${apiMatch} response to clicking ${regexOf(pattern).source} (attempt ${attempt})`);
+  }
+  return null;
 }
 
 /** Best-effort check that the saved profile is logged in. */
-export async function isLoggedIn(): Promise<boolean> {
-  const ctx = await getContext();
-  const cookies = await ctx.cookies(BASE_URL);
-  // Shopee sets SPC_U (user id) and SPC_EC (encrypted session) once authenticated.
-  return cookies.some((c) => (c.name === 'SPC_U' || c.name === 'SPC_EC') && c.value.length > 4);
+export function isLoggedIn(): Promise<boolean> {
+  return trackActivity(async () => {
+    const ctx = await getContext();
+    const cookies = await ctx.cookies(BASE_URL);
+    // SPC_U (user id) is set only once sign-in completes, and persists. SPC_EC can
+    // appear mid-sign-in and is a session cookie, so it would report a login the
+    // saved profile does not have after a restart.
+    return cookies.some((c) => c.name === 'SPC_U' && c.value.length > 4);
+  });
 }
 
-/** Cleanly close the browser (used on shutdown / after login). */
-export async function closeContext(): Promise<void> {
-  if (contextPromise) {
-    const ctx = await contextPromise;
-    await ctx.close();
-    contextPromise = null;
-  }
+/**
+ * Cleanly close the browser (on shutdown, after login, when idle). The next call
+ * relaunches it. Resolves once this close and any close still running are done,
+ * so a second caller never returns ahead of the first.
+ */
+export function closeContext(): Promise<void> {
+  const launched = contextPromise;
+  // Cleared before the first await, so a call arriving mid-close waits for the
+  // close and relaunches instead of picking up a context that is going away.
+  contextPromise = null;
+  pinned = false;
+  const earlier = closing;
+  const closed = (async () => {
+    try {
+      await (await launched)?.close();
+    } finally {
+      await earlier;
+    }
+  })();
+  closing = closed.catch(() => {});
+  return closed;
 }
