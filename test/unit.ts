@@ -983,6 +983,23 @@ test('modelOptionLabels: a listing without variants needs no clicks', () => {
   assert.deepEqual(modelOptionLabels(item, { model_id: 1, name: '', price: 1 }), []);
 });
 
+test('modelOptionLabels: a single-option tier has no selector to click', () => {
+  const item = {
+    item_id: 1,
+    shop_id: 1,
+    title: 't',
+    tier_variations: [
+      { name: 'Model', options: ['EM16 Black'] },
+      { name: 'Ukuran', options: ['M', 'L'] },
+    ],
+  } as PdpItem;
+  const model = { model_id: 9, name: 'x', price: 1, extinfo: { tier_index: [0, 1] } } as PdpModel;
+  assert.deepEqual(modelOptionLabels(item, model), ['L']);
+  const single = { ...item, tier_variations: [{ name: 'Model', options: ['EM16 Black'] }] };
+  const only = { model_id: 9, name: 'x', price: 1, extinfo: { tier_index: [0] } } as PdpModel;
+  assert.deepEqual(modelOptionLabels(single, only), []);
+});
+
 test('pickModel: the only variant by default, the requested one by id', () => {
   const one = {
     item_id: 1,

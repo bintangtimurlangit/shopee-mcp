@@ -96,8 +96,11 @@ export function modelOptionLabels(item: PdpItem, model: PdpModel): string[] | nu
   const tiers = item.tier_variations ?? [];
   const indexes = model.extinfo?.tier_index ?? [];
   if (indexes.length !== tiers.length) return null;
-  const labels = tiers.flatMap((t, i) => (real.includes(t) ? [t.options[indexes[i]]] : []));
-  return labels.every((l): l is string => typeof l === 'string' && l.trim() !== '') ? labels : null;
+  const picks = tiers.map((t, i) => (real.includes(t) ? t.options[indexes[i]] : ''));
+  const valid = picks.every((l, i) => !real.includes(tiers[i]) || (l ?? '').trim() !== '');
+  if (!valid) return null;
+  // Shopee renders no selector for a tier with a single option: nothing to click.
+  return picks.filter((_, i) => real.includes(tiers[i]) && tiers[i].options.length > 1);
 }
 
 const ADD_TO_CART = 'add to cart|masukkan keranjang|tambah ke keranjang|加入購物車|加入购物车';
