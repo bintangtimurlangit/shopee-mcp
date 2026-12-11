@@ -57,7 +57,7 @@ function orderItemText(it: OrderItem, currency: string): string {
   const price = it.order_price ?? it.item_price;
   return (
     `${truncate(it.name, 90)}${it.model_name ? ` (${it.model_name})` : ''} × ${it.amount}` +
-    (price !== undefined ? ` — ${formatPrice(price, currency)}` : '')
+    (price !== undefined ? ` · ${formatPrice(price, currency)}` : '')
   );
 }
 
@@ -110,7 +110,7 @@ export function formatOrder(o: OrderListDetail, index: number): string {
   const status = humanizeLabel(
     o.status?.list_view_status_label?.text ?? o.status?.status_label?.text,
   );
-  const lines = [`${index}. **Order \`${card.order_id}\`** — ${status}`];
+  const lines = [`${index}. **Order \`${card.order_id}\`** · ${status}`];
   for (const c of card.order_list_cards ?? []) {
     if (c.shop_info?.shop_name) lines.push(`   🏪 ${c.shop_info.shop_name}`);
     lines.push(...orderItems(c).map((it) => `   • ${orderItemText(it, CURRENCY)}`));
@@ -200,7 +200,7 @@ export function formatOrderDetail(orderId: string, d: OrderDetail): string {
     for (const parcel of parcels) {
       if (parcel.tracking_number) lines.push(`  Tracking no.: ${parcel.tracking_number}`);
       for (const ev of (parcel.tracking_info_list ?? []).slice(0, 6)) {
-        lines.push(`  • ${formatDateTime(ev.ctime)} — ${(ev.description ?? '').trim()}`);
+        lines.push(`  • ${formatDateTime(ev.ctime)} · ${(ev.description ?? '').trim()}`);
       }
     }
   }
@@ -252,7 +252,7 @@ export function formatVoucher(
   currency: string = CURRENCY,
 ): string {
   const scope = v.shop_name || v.icon_text || 'Shopee';
-  return `${index}. **${voucherBenefit(v, currency)}** — ${scope}${v.voucher_code ? ` | \`${v.voucher_code}\`` : ''}\n   ${voucherTerms(v, currency).join(' | ')}`;
+  return `${index}. **${voucherBenefit(v, currency)}** · ${scope}${v.voucher_code ? ` | \`${v.voucher_code}\`` : ''}\n   ${voucherTerms(v, currency).join(' | ')}`;
 }
 
 // ─── notifications ───────────────────────────────────────────────────────────
@@ -350,7 +350,7 @@ export function registerAccountTools(server: McpServer): void {
           throw new ShopeeAPIError('Your order list did not load. Retry in a moment.');
         }
         if (orders.length === 0) return `🧾 No orders in "${status}".`;
-        return [`🧾 **Your orders** — ${status} (${orders.length} shown)`, '']
+        return [`🧾 **Your orders** (${status}, ${orders.length} shown)`, '']
           .concat(orders.map((o, i) => formatOrder(o, i + 1)).join('\n\n'))
           .join('\n');
       },
@@ -456,7 +456,7 @@ export function registerAccountTools(server: McpServer): void {
           for (const t of tx.slice(0, 10)) {
             const amt = (t.amount ?? 0) / 100000;
             lines.push(
-              `  • ${amt > 0 ? '+' : ''}${formatCount(amt)}${t.name || t.reason ? ` — ${t.name ?? t.reason}` : ''}${t.ctime ? ` (${formatDateTime(t.ctime)})` : ''}`,
+              `  • ${amt > 0 ? '+' : ''}${formatCount(amt)}${t.name || t.reason ? ` · ${t.name ?? t.reason}` : ''}${t.ctime ? ` (${formatDateTime(t.ctime)})` : ''}`,
             );
           }
         } else {

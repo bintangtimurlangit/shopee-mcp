@@ -52,7 +52,7 @@ const NOT_LOGGED_IN_HINT =
 
 function modeText(): string {
   return accountToolsSetting() === 'off'
-    ? 'Account tools are turned off (SHOPEE_ACCOUNT_TOOLS=off) — read-only mode.'
+    ? 'Account tools are turned off (SHOPEE_ACCOUNT_TOOLS=off), so the server is read-only.'
     : 'Experimental account tools (orders, vouchers, coins, notifications, cart, likes, follows) are enabled.';
 }
 
@@ -62,9 +62,8 @@ export function registerStatusTools(server: McpServer): void {
     'check_login_status',
     {
       description:
-        'Check whether the saved browser session is logged into Shopee. ' +
-        'Useful to verify setup before calling search_products / get_product_detail, ' +
-        'since those fail slowly (a full page load) when the session is signed out.',
+        'Check whether the saved browser session is signed in to Shopee. It reads the session cookie and loads ' +
+        'no Shopee page, so it is the quickest way to confirm setup. If it reports signed out, call `login`.',
       inputSchema: {},
       annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     },
@@ -74,7 +73,7 @@ export function registerStatusTools(server: McpServer): void {
         setLoggedIn(loggedIn);
         return loggedIn
           ? `✅ Logged in to ${DOMAIN}. All discovery tools are ready.\n${modeText()}`
-          : `🔒 Not logged in to ${DOMAIN} — read-only mode, account tools hidden.\n\n${NOT_LOGGED_IN_HINT}`;
+          : `🔒 Not logged in to ${DOMAIN}. The server is read-only and the account tools are hidden.\n\n${NOT_LOGGED_IN_HINT}`;
       }),
   );
 
@@ -89,7 +88,8 @@ export function registerStatusTools(server: McpServer): void {
         'already has open, then waits while the user signs in there (password, OTP, captcha). ' +
         'Before calling, tell the user to switch to that browser window. ' +
         'Returns as soon as the login is detected, and turns on the account tools. ' +
-        'Does nothing if already logged in.',
+        'If already logged in, it returns at once. Also call it after the user solves a captcha. ' +
+        'It confirms the session and lifts the anti-bot pause.',
       inputSchema: {
         timeout_seconds: z
           .number()

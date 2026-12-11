@@ -149,9 +149,10 @@ export function registerVariantTools(server: McpServer): void {
     'get_product_variants',
     {
       description:
-        'List every variant (model) of a Shopee product: exact model IDs, variant names, and per-variant prices. ' +
-        'Use the model ID to refer to one specific variant of a multi-option listing. ' +
-        'Set includeStock=true to also fetch exact stock counts (slower — Shopee only reveals them one variant at a time).',
+        'List every variant (model) of a Shopee product with its model ID, name, price, and whether it is in stock. ' +
+        'add_to_cart needs the model ID for a listing with variants. Set includeStock=true for exact stock counts. ' +
+        'That is slower, because Shopee reveals counts one variant at a time. Add `match` to look up only the ' +
+        'variants the question is about.',
       inputSchema: {
         ...productArgs,
         match: z
@@ -193,7 +194,7 @@ export function registerVariantTools(server: McpServer): void {
         const tiers = optionTiers(item);
         if (rows.length === 0 || tiers.length === 0) {
           return (
-            `📦 **${item.title}**\n\nThis listing has no variants — it is sold as a single option.\n` +
+            `📦 **${item.title}**\n\nThis listing has no variants. It is sold as a single option.\n` +
             `Use get_product_detail for its price and stock.`
           );
         }
@@ -226,7 +227,7 @@ export function registerVariantTools(server: McpServer): void {
           lines.push(
             '',
             `⚠️ This listing varies across ${tiers.length} options (${tiers.map((t) => t.name).join(' × ')}), ` +
-              'so exact counts are unavailable — showing availability instead.',
+              'so exact counts are unavailable. Showing availability instead.',
           );
         } else {
           const got = rows.filter((r) => r.stock !== undefined).length;
@@ -242,7 +243,7 @@ export function registerVariantTools(server: McpServer): void {
             // ~60s most MCP clients allow; say so rather than look inconsistent.
             lines.push(
               '',
-              `⚠️ Exact counts for ${got} of ${wanted} variants${match ? ` matching "${match}"` : ''} — the rest ` +
+              `⚠️ Exact counts for ${got} of ${wanted} variants${match ? ` matching "${match}"` : ''}. The rest ` +
                 `show availability only. Each count costs a round trip and the lookup stopped after ` +
                 `${Math.round(STOCK_BUDGET_MS / 1000)}s. Narrow it with \`match\`, or raise ` +
                 `\`SHOPEE_VARIANT_BUDGET_MS\` together with your client's request timeout.`,

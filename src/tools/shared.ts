@@ -65,7 +65,7 @@ export const limitArg = (max: number, fallback: number, noun: string) =>
 /** Every product-scoped tool identifies the product the same way. */
 export const productArgs = {
   shopId: numericId('Numeric shop ID (from search_products)').optional(),
-  itemId: numericId('Numeric item/product ID (the 🆔 in search_products)').optional(),
+  itemId: numericId('Numeric item ID (the 🆔 in search_products)').optional(),
   url: z
     .string()
     .url()

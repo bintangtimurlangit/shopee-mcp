@@ -332,7 +332,7 @@ export function registerDiscoverTools(server: McpServer): void {
     'get_search_suggestions',
     {
       description:
-        'Get Shopee search suggestions. With a partial `query` ("mouse wirel"), returns the completions Shopee’s search ' +
+        'Get Shopee search suggestions. With a partial `query` ("mouse wirel"), returns the completions the Shopee search ' +
         'box offers ("mouse wireless", "mouse wireless silent click"). Without one, returns the searches trending on ' +
         'Shopee now. Use the results as search_products queries.',
       inputSchema: {
@@ -355,7 +355,7 @@ export function registerDiscoverTools(server: McpServer): void {
     'get_categories',
     {
       description:
-        'List Shopee’s product categories. Without `categoryId`, returns the top-level categories; with one, returns ' +
+        "List Shopee's product categories. Without `categoryId`, returns the top-level categories. With one, returns " +
         'its subcategories. The IDs are storefront category IDs for browse_category; the category IDs inside ' +
         'product data (get_product_detail) are a different numbering and do not work here.',
       inputSchema: {
@@ -388,7 +388,7 @@ export function registerDiscoverTools(server: McpServer): void {
         sort: z
           .enum(['recommended', 'top_sales', 'newest', 'price_low', 'price_high'])
           .default('recommended')
-          .describe('Sort order (default: recommended, Shopee’s own ranking for the category)'),
+          .describe("Sort order (default: recommended, Shopee's own ranking for the category)"),
         limit: limitArg(60, 20, 'products'),
       },
       annotations: READ_ONLY,
@@ -402,7 +402,7 @@ export function registerDiscoverTools(server: McpServer): void {
     'get_recommendations',
     {
       description:
-        'List the products Shopee recommends on a product’s page: `similar` is the "You may also like" feed of ' +
+        'List the products Shopee recommends on a product page: `similar` is the "You may also like" feed of ' +
         'related products from any shop, `same_shop` is the "From the same shop" feed. Returns names, prices, sold ' +
         'counts, ratings, IDs and URLs. Provide shopId + itemId, or a product URL.',
       inputSchema: {
@@ -411,7 +411,7 @@ export function registerDiscoverTools(server: McpServer): void {
           .enum(['similar', 'same_shop'])
           .default('similar')
           .describe(
-            'similar: related products from any shop (default); same_shop: the seller’s other products',
+            "similar: related products from any shop (default). same_shop: the seller's other products",
           ),
         limit: limitArg(48, 20, 'products'),
       },

@@ -56,7 +56,7 @@ export function formatShop(s: ShopBase, now: number = Date.now()): string {
     s.last_active_time
       ? `  🕒 Last active: ${formatDuration(Math.max(0, now / 1000 - s.last_active_time))} ago`
       : '',
-    s.vacation ? '  🏖 On vacation — orders may be delayed' : '',
+    s.vacation ? '  🏖 On vacation, so orders may be delayed' : '',
     `  🆔 Shop ID: \`${s.shopid}\``,
   ];
   const desc = s.description?.replace(/\s+/g, ' ').trim();
@@ -64,7 +64,7 @@ export function formatShop(s: ShopBase, now: number = Date.now()): string {
   lines.push(
     '',
     `🔗 ${BASE_URL}/${username ?? `shop/${s.shopid}`}`,
-    '💡 Use get_shop_products to browse this shop’s listings.',
+    "💡 Use get_shop_products to browse this shop's listings.",
   );
   // Drop empty rows, but keep the intentional blank separators.
   return lines.filter((l, i) => l !== '' || (i > 0 && lines[i - 1] !== '')).join('\n');
@@ -87,7 +87,7 @@ export function formatShopResult(u: SearchUser, rank: number): string {
     is_preferred_plus_seller: Boolean(u.ps_plus),
   });
   return [
-    `${rank}. **${u.shopname?.trim() || u.username || `Shop ${u.shopid}`}**${badges}${u.username ? ` — @${u.username}` : ''}`,
+    `${rank}. **${u.shopname?.trim() || u.username || `Shop ${u.shopid}`}**${badges}${u.username ? ` · @${u.username}` : ''}`,
     stats.length ? `   ${stats.join(' | ')}` : '',
     `   🆔 Shop ID: \`${u.shopid}\` | 🔗 ${BASE_URL}/${u.username || `shop/${u.shopid}`}`,
   ]
@@ -101,8 +101,8 @@ export function registerShopTools(server: McpServer): void {
     'search_shops',
     {
       description:
-        'Search for Shopee shops (sellers) by name or keyword. Returns each shop’s name, username, Shopee Mall / Star+ ' +
-        'badges, rating, follower and product counts, chat response rate, location and shop ID. ' +
+        "Search Shopee shops (sellers) by name or keyword. Returns each shop's name, username, Shopee Mall and Star+ " +
+        'badges, rating, follower and product counts, chat response rate, location, and shop ID. ' +
         'Follow up with get_shop_info or get_shop_products.',
       inputSchema: {
         query: z.string().min(1).describe('Shop name or keyword, e.g. "logitech"'),
@@ -135,15 +135,16 @@ export function registerShopTools(server: McpServer): void {
     'get_shop_info',
     {
       description:
-        'Get a Shopee seller’s profile: name, Shopee Mall / Star+ / verified badges, shop rating, product and follower ' +
+        "Get a Shopee seller's profile: name, Shopee Mall, Star+ and verified badges, shop rating, product and follower " +
         'counts, chat response rate and time, join date, last active, vacation status, and description. ' +
-        'Takes the numeric shopId (shown by search_products / get_product_detail) or the shop’s username.',
+        "Pass the numeric shopId (from search_products or get_product_detail) or the shop's username. " +
+        'Works without signing in.',
       inputSchema: {
         shopId: numericId('Numeric shop ID').optional(),
         username: z
           .string()
           .optional()
-          .describe('Shop username — the part after the domain in the shop URL'),
+          .describe('Shop username, the part of the shop URL after the domain'),
       },
       annotations: READ_ONLY,
     },
@@ -174,8 +175,8 @@ export function registerShopTools(server: McpServer): void {
     'get_shop_products',
     {
       description:
-        'List the products a Shopee shop sells, with sorting and pagination — names, prices, sold counts, ratings, ' +
-        'product IDs, and URLs. Use it to browse one seller’s catalogue after search_products or get_shop_info.',
+        'List the products one Shopee shop sells, with sorting and paging. Returns names, prices, units sold, ' +
+        "ratings, product IDs, and URLs. Use it to browse a seller's catalogue after search_products or get_shop_info.",
       inputSchema: {
         shopId: numericId('Numeric shop ID'),
         page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),

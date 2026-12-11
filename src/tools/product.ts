@@ -99,9 +99,9 @@ export function sellerLines(shop: PdpShop | null | undefined): string[] {
     shop.follower_count !== undefined ? `👥 ${formatCount(shop.follower_count)} followers` : '',
   ].filter(Boolean);
   return [
-    `  🏪 ${shop.name}${shopBadges(shop)} — Shop ID \`${shop.shopid}\``,
+    `  🏪 ${shop.name}${shopBadges(shop)} · Shop ID \`${shop.shopid}\``,
     stats.length ? `  ${stats.join(' | ')}` : '',
-    shop.vacation ? '  🏖 Seller is on vacation — orders may be delayed' : '',
+    shop.vacation ? '  🏖 Seller is on vacation, so orders may be delayed' : '',
   ].filter(Boolean);
 }
 
@@ -222,7 +222,7 @@ export function formatProduct(data: NonNullable<PdpResponse['data']>, p: Product
   if (item.models && item.models.length > 1) {
     lines.push(
       '',
-      `🎚 ${item.models.length} variants — use get_product_variants for per-variant prices.`,
+      `🎚 ${item.models.length} variants. Use get_product_variants for per-variant prices.`,
     );
   }
   if (item.description) {
@@ -252,7 +252,7 @@ export function fetchProduct({ shopId, itemId }: ProductIds) {
 /** A side-by-side table of listings, one column each, plus which is cheapest. */
 export function formatComparison(products: ProductSummary[]): string {
   const money = (p: ProductSummary, n: number | null): string =>
-    n === null ? '—' : formatPrice(n * 100000, p.currency);
+    n === null ? 'n/a' : formatPrice(n * 100000, p.currency);
   const rows: Array<[string, (p: ProductSummary) => string]> = [
     ['Product', (p) => truncate(p.title, 60).replaceAll('|', '/')],
     ['Price', (p) => money(p, p.price) + (p.priceMax === null ? '' : ` – ${money(p, p.priceMax)}`)],
@@ -261,22 +261,22 @@ export function formatComparison(products: ProductSummary[]): string {
       'Discount',
       (p) =>
         p.discountPercent === null
-          ? '—'
+          ? 'n/a'
           : `-${p.discountPercent}% (was ${money(p, p.priceBeforeDiscount)})`,
     ],
     [
       'Rating',
       (p) =>
         p.rating === null
-          ? '—'
+          ? 'n/a'
           : `⭐ ${p.rating.toFixed(2)}${p.ratingCount ? ` (${formatCount(p.ratingCount)})` : ''}`,
     ],
-    ['Sold', (p) => p.sold ?? '—'],
-    ['Stock', (p) => (p.stock === null ? '—' : formatCount(p.stock))],
+    ['Sold', (p) => p.sold ?? 'n/a'],
+    ['Stock', (p) => (p.stock === null ? 'n/a' : formatCount(p.stock))],
     [
       'Shop',
       (p) =>
-        (p.shopName ?? '—').replaceAll('|', '/') +
+        (p.shopName ?? 'n/a').replaceAll('|', '/') +
         (p.shopeeMall ? ' [Shopee Mall]' : '') +
         (p.shopRating === null ? '' : ` ⭐ ${p.shopRating.toFixed(1)}`),
     ],
@@ -292,7 +292,7 @@ export function formatComparison(products: ProductSummary[]): string {
           p.shipsFrom ? `ships from ${p.shipsFrom}` : '',
         ]
           .filter(Boolean)
-          .join(', ') || '—',
+          .join(', ') || 'n/a',
     ],
     ['Link', (p) => p.url],
   ];
@@ -306,7 +306,7 @@ export function formatComparison(products: ProductSummary[]): string {
     `|---|${products.map(() => '---').join('|')}|`,
     ...rows
       .map(([label, cell]) => [label, products.map(cell)] as const)
-      .filter(([, cells]) => cells.some((c) => c !== '—'))
+      .filter(([, cells]) => cells.some((c) => c !== 'n/a'))
       .map(([label, cells]) => `| ${label} | ${cells.join(' | ')} |`),
     '',
     `💰 Lowest price: #${products.indexOf(cheapest) + 1} at ${money(cheapest, best(cheapest))}` +
@@ -356,9 +356,9 @@ export function registerProductTools(server: McpServer): void {
     'get_product_detail',
     {
       description:
-        'Get details for a Shopee product: title, price (and discount), brand, condition, category, rating, stock, specs, ' +
-        'shipping (origin, fee, free-shipping threshold, delivery estimate), seller summary, and description. ' +
-        'Provide the numeric shopId + itemId (from search_products), or a full product URL.',
+        'Get one Shopee product: title, price, discount, voucher price, brand, condition, category, rating, stock, specs, ' +
+        'shipping (origin, fee, free-shipping threshold, delivery estimate), a seller summary, and the description. ' +
+        'Pass shopId and itemId from search_products, or a product URL. For per-variant prices, use get_product_variants.',
       inputSchema: productArgs,
       outputSchema: productShape,
       annotations: READ_ONLY,

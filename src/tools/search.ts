@@ -259,10 +259,10 @@ export function registerSearchTools(server: McpServer): void {
     'search_products',
     {
       description:
-        'Search for products on Shopee by keyword, with sorting, filters (price range, minimum rating, seller location, Shopee Mall only) and pagination. ' +
-        'Returns product names, prices, sold counts, ratings, seller location, product IDs, and direct URLs. ' +
-        'Requires a one-time login (call the `login` tool, or run `npx -y @bintangtimurlangit/shopee-mcp login`) ' +
-        'because Shopee blocks anonymous requests.',
+        'Search Shopee products by keyword. Filter by price range, minimum rating, seller location or Shopee Mall, ' +
+        "sort, and page through the results. Returns each product's name, price, voucher price when Shopee shows one, " +
+        'rating, units sold, seller location, shop and item IDs, and URL. Shopee blocks anonymous searches, so this ' +
+        'needs a signed-in session. If the result says you are not signed in, call the `login` tool.',
       inputSchema: {
         query: z.string().min(1).describe('The search query, e.g. "laptop gaming", "sepatu nike"'),
         page: z.number().int().min(1).default(1).describe('Page number (default: 1)'),

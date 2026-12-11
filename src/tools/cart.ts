@@ -82,7 +82,7 @@ export function formatCart(blocks: CartBlock[], fallbackCurrency: string): strin
     lines.push('');
   }
   lines.unshift(
-    `🛒 **Shopee Cart** — ${count} item${count === 1 ? '' : 's'}, ${formatPrice(subtotal, currency)} before vouchers & shipping`,
+    `🛒 **Shopee Cart**: ${count} item${count === 1 ? '' : 's'}, ${formatPrice(subtotal, currency)} before vouchers & shipping`,
     '',
   );
   return lines.join('\n').trim();
@@ -147,7 +147,7 @@ export function pickModel(item: PdpItem, modelId?: string): PdpModel | undefined
   const models = item.models ?? [];
   if (!modelId && models.length > 1) {
     throw new ToolError(
-      `This listing has ${models.length} variants — call get_product_variants and pass the exact \`modelId\`. Nothing was added.`,
+      `This listing has ${models.length} variants. Call get_product_variants and pass the exact \`modelId\`. Nothing was added.`,
     );
   }
   const model = modelId ? models.find((m) => String(m.model_id) === modelId) : models[0];
@@ -182,7 +182,7 @@ async function addToCart(ids: ProductIds, modelId: string | undefined, quantity:
       const model = pickModel(item, modelId);
       const labels = model ? modelOptionLabels(item, model) : [];
       if (labels === null) {
-        throw new ToolError('Could not map this variant to the page’s options. Nothing was added.');
+        throw new ToolError("Could not map this variant to the page's options. Nothing was added.");
       }
 
       await waitForButton(page, ADD_TO_CART);
@@ -220,7 +220,7 @@ async function addToCart(ids: ProductIds, modelId: string | undefined, quantity:
       const sentModel = /"modelid":(\d+)/.exec(added.request().postData() ?? '')?.[1];
       const variantNote =
         model && sentModel && sentModel !== String(model.model_id)
-          ? `\n⚠️ Shopee recorded model_id ${sentModel}, not ${model.model_id} — check your cart.`
+          ? `\n⚠️ Shopee recorded model_id ${sentModel}, not ${model.model_id}. Check your cart.`
           : '';
       const price = model?.price ?? data.data?.product_price.price.single_value;
       summary =
@@ -309,7 +309,8 @@ export function registerCartTools(server: McpServer): void {
       'get_cart',
       {
         description:
-          '[Experimental] Read the logged-in Shopee cart: items grouped by shop, variant, quantity, price, and model IDs. Does not modify the cart.',
+          '[Experimental, account] Read your Shopee cart: items grouped by shop, with variant, quantity, price, and ' +
+          'model IDs. Changes nothing.',
         inputSchema: {},
         annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
       },
@@ -326,9 +327,9 @@ export function registerCartTools(server: McpServer): void {
       'add_to_cart',
       {
         description:
-          '[Experimental — modifies your Shopee account] Add a product (and specific variant) to the logged-in cart by ' +
-          'clicking Shopee’s own "Add to Cart" button. Never checks out or pays. For multi-variant listings, ' +
-          'call get_product_variants first and pass the exact modelId. Only call this when the user explicitly asks.',
+          "[Experimental: changes your Shopee account] Add a product to your Shopee cart by clicking Shopee's own " +
+          '"Add to Cart" button. Never checks out or pays. For a listing with variants, call get_product_variants ' +
+          'first and pass the exact modelId. Without it, nothing is added. Call this only when the user asks for it.',
         inputSchema: {
           ...productArgs,
           modelId: numericId(
@@ -360,9 +361,9 @@ export function registerCartTools(server: McpServer): void {
       'update_cart_item',
       {
         description:
-          '[Experimental — modifies your Shopee account] Change the quantity of an item already in the cart, ' +
-          'or remove it with quantity=0, using the cart page’s own +/−/Delete controls. Get itemId and modelId ' +
-          'from get_cart. Only call this when the user explicitly asks.',
+          '[Experimental: changes your Shopee account] Change the quantity of a line already in the cart, or remove it ' +
+          "with quantity=0, by clicking the cart page's own plus, minus and Delete controls. Get itemId and modelId " +
+          'from get_cart. Call this only when the user asks for it.',
         inputSchema: {
           itemId: numericId('Numeric item ID of the cart line (from get_cart)'),
           modelId: numericId(
@@ -404,7 +405,7 @@ export function registerCartTools(server: McpServer): void {
             }
             if (!item) {
               throw new ToolError(
-                `Item ${itemId} is in your cart in ${matches.length} variants — pass the exact \`modelId\` from get_cart. Nothing was changed.`,
+                `Item ${itemId} is in your cart in ${matches.length} variants. Pass the exact \`modelId\` from get_cart. Nothing was changed.`,
               );
             }
             line = item;
@@ -415,7 +416,7 @@ export function registerCartTools(server: McpServer): void {
             if (quantity === 0) {
               if (!(await clickInCartRow(page, item, DELETE))) {
                 throw new ToolError(
-                  'Could not find this line’s Delete button. Nothing was changed.',
+                  "Could not find this line's Delete button. Nothing was changed.",
                 );
               }
               await waitForCollected(got, (c) => cartEdits(c, item.itemid).length > 0, 12000);

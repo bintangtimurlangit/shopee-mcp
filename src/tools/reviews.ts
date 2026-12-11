@@ -94,10 +94,10 @@ export function registerReviewTools(server: McpServer): void {
     'get_product_reviews',
     {
       description:
-        'Read buyer reviews for a Shopee product: the rating summary (star breakdown, reviews with media/comments) ' +
-        `and a page of ${REVIEWS_PER_PAGE} reviews with star rating, variant bought, comment, and seller reply. ` +
-        'Filter by star rating or to reviews with comments/media. Slower than get_product_detail — it scrolls ' +
-        'the page and clicks through Shopee’s review pager.',
+        'Read buyer reviews of a Shopee product: the rating summary (reviews per star, and how many have comments ' +
+        `or media) and a page of ${REVIEWS_PER_PAGE} reviews, each with stars, the variant bought, the comment, and ` +
+        'any seller reply. Filter by star rating, or to reviews with comments or with media. Slower than ' +
+        "get_product_detail, because it scrolls to the reviews and clicks through Shopee's review pages.",
       inputSchema: {
         ...productArgs,
         filter: z
@@ -168,7 +168,7 @@ export function registerReviewTools(server: McpServer): void {
         const last = collected.filter(isRatings).at(-1)?.json as RatingsResponse | undefined;
         if (!last) {
           throw new ShopeeAPIError(
-            'Reviews never loaded on the product page. Check the IDs, or retry — Shopee lazy-loads them.',
+            'Reviews never loaded on the product page. Check the IDs, or retry. Shopee loads reviews only as the page scrolls.',
           );
         }
         await checkShopeeJson(last, RATINGS_API);
@@ -202,7 +202,7 @@ export function registerReviewTools(server: McpServer): void {
         if (reachedPage < page) {
           lines.push(
             '',
-            `⚠️ Only reached page ${reachedPage} of the ${page} requested — no more reviews.`,
+            `⚠️ Only reached page ${reachedPage} of the ${page} requested. There are no more reviews.`,
           );
         } else if (
           last.data?.has_more !== false &&

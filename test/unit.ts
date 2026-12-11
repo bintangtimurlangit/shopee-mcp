@@ -806,7 +806,7 @@ test('sellerLines: badges, stats and a vacation warning', () => {
     is_shopee_verified: true,
     vacation: true,
   });
-  assert.equal(lines[0], '  🏪 Doclo.id [Verified] — Shop ID `9`');
+  assert.equal(lines[0], '  🏪 Doclo.id [Verified] · Shop ID `9`');
   assert.equal(lines[1], '  ⭐ 4.7 | 💬 79% response | 👥 2.634 followers');
   assert.ok(lines[2].includes('vacation'));
 });
@@ -966,7 +966,7 @@ test('formatCart: groups by shop and totals quantity × price', () => {
     ],
     'IDR',
   );
-  assert.ok(text.startsWith('🛒 **Shopee Cart** — 2 items, Rp100 before vouchers & shipping'));
+  assert.ok(text.startsWith('🛒 **Shopee Cart**: 2 items, Rp100 before vouchers & shipping'));
   assert.ok(text.includes('🏪 **Toko A**'));
   assert.ok(text.includes('• Kaos (Hitam)'));
   assert.ok(text.includes('2 × Rp50 | model_id: `5`'));
@@ -1272,9 +1272,9 @@ test('collectOrders: reads both list shapes and de-duplicates across pages', () 
 
 test('formatOrder: status, shop, items and total', () => {
   const out = formatOrder(fakeOrder(7), 1);
-  assert.ok(out.startsWith('1. **Order `7`** — Completed'));
+  assert.ok(out.startsWith('1. **Order `7`** · Completed'));
   assert.ok(out.includes('🏪 iconcomp'));
-  assert.ok(out.includes('• NVME 256GB (Hitam) × 1 — Rp650.000'));
+  assert.ok(out.includes('• NVME 256GB (Hitam) × 1 · Rp650.000'));
   assert.ok(out.includes('💰 Total: Rp589.000'));
 });
 
@@ -1798,7 +1798,7 @@ test('formatShopResult: name, badges, stats, and the location from its listings'
   assert.equal(
     text,
     [
-      '1. **Logitech Official Shop** [Shopee Mall] — @logitechstore',
+      '1. **Logitech Official Shop** [Shopee Mall] · @logitechstore',
       '   ⭐ 4.9 | 👥 674.596 followers | 📦 175 products | 💬 99% response (~1 h) | 📍 KOTA JAKARTA PUSAT',
       '   🆔 Shop ID: `37146675` | 🔗 https://shopee.co.id/logitechstore',
     ].join('\n'),
@@ -1844,10 +1844,10 @@ test('formatComparison: one column per product, cheapest by reachable price', ()
   assert.equal(lines[2], '| | #1 | #2 |');
   assert.equal(row('Product'), '| Product | Mouse Wireless | Plain / Mouse |');
   assert.equal(row('Price'), '| Price | Rp304.920 | Rp299.000 |');
-  assert.equal(row('With shop voucher'), '| With shop voucher | Rp295.772 | — |');
-  assert.equal(row('Discount'), '| Discount | -38% (was Rp488.000) | — |');
-  assert.equal(row('Rating'), '| Rating | ⭐ 4.87 (1.234) | — |');
-  assert.equal(row('Stock'), '| Stock | 120 | — |');
+  assert.equal(row('With shop voucher'), '| With shop voucher | Rp295.772 | n/a |');
+  assert.equal(row('Discount'), '| Discount | -38% (was Rp488.000) | n/a |');
+  assert.equal(row('Rating'), '| Rating | ⭐ 4.87 (1.234) | n/a |');
+  assert.equal(row('Stock'), '| Stock | 120 | n/a |');
   assert.equal(
     row('Shipping'),
     '| Shipping | from Rp9.000, ships from Jakarta | free shipping, ships from Jakarta |',

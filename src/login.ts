@@ -23,7 +23,7 @@ function prompt(question: string): Promise<void> {
 
 /** Run the interactive login. Sets a non-zero exit code when it can't start. */
 export async function login(): Promise<void> {
-  console.log('\n🛒 Shopee MCP — login\n');
+  console.log('\n🛒 shopee-mcp login\n');
   console.log(`Profile directory: ${PROFILE_DIR}`);
 
   const holder = profileLockHolder(PROFILE_DIR);
@@ -55,7 +55,7 @@ export async function login(): Promise<void> {
     } else {
       console.log(
         '\n⚠️  Could not detect a logged-in session (no SPC_U cookie).\n' +
-          '   If you did log in, the session is still saved to the profile — try the server anyway.\n' +
+          '   If you did log in, the session is still saved to the profile, so try the server anyway.\n' +
           '   Otherwise run `shopee-mcp login` again.\n',
       );
     }

@@ -113,7 +113,7 @@ async function toggleLine(page: Page, got: CollectedResponse[], line: CartItem):
 }
 
 const RESTORE_FAILED =
-  '⚠️ Could not confirm that your cart’s ticked lines are back as they were. Check them in the cart.';
+  "⚠️ Could not confirm that your cart's ticked lines are back as they were. Check them in the cart.";
 
 /** Leave whatever page this is for the cart, and tick exactly the lines that were ticked before. */
 async function restoreSelection(
@@ -387,11 +387,12 @@ export function registerCheckoutTools(server: McpServer): void {
       'preview_checkout',
       {
         description:
-          '[Experimental] Price cart lines as Shopee’s checkout page would, without ordering: merchandise subtotal, ' +
-          'shipping per shop (courier and delivery days), service fee, damage protection, vouchers and coins applied, ' +
-          'and the total payable. Ticks the chosen lines in the cart, opens the checkout page, reads the figures, ' +
-          'leaves without clicking anything there, and puts the cart’s ticks back as they were. Shipping is for the ' +
-          'saved default address. Items must already be in the cart (see get_cart).',
+          "[Experimental, account] Price cart lines the way Shopee's checkout page does, without placing an order: " +
+          'merchandise subtotal, shipping per shop (courier and delivery days), service fee, damage protection, ' +
+          'vouchers and coins applied, and the total payable. It ticks the chosen lines in the cart, opens the ' +
+          'checkout page, reads the figures, leaves without clicking anything there, and puts the cart ticks back ' +
+          'as they were. Shipping is priced to the saved default address. The items must already be in the cart ' +
+          '(see get_cart).',
         inputSchema: {
           items: z
             .union([

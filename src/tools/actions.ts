@@ -77,8 +77,8 @@ export function registerActionTools(server: McpServer): void {
       'like_product',
       {
         description:
-          '[Experimental — modifies your Shopee account] Like (favourite) or unlike a product, via the product ' +
-          'page’s own heart button. Does nothing if it is already in the requested state.',
+          '[Experimental: changes your Shopee account] Like (favourite) or unlike a product by clicking the heart ' +
+          'button on its page. Does nothing if the product is already in the requested state.',
         inputSchema: {
           ...productArgs,
           like: z.boolean().default(true).describe('true to like, false to unlike (default: true)'),
@@ -127,8 +127,8 @@ export function registerActionTools(server: McpServer): void {
       'follow_shop',
       {
         description:
-          '[Experimental — modifies your Shopee account] Follow or unfollow a shop, via the shop page’s own ' +
-          'Follow button. Does nothing if it is already in the requested state.',
+          '[Experimental: changes your Shopee account] Follow or unfollow a shop by clicking the Follow button on its ' +
+          'page. Does nothing if the shop is already in the requested state.',
         inputSchema: {
           shopId: numericId('Numeric shop ID'),
           follow: z
@@ -211,8 +211,9 @@ export function registerActionTools(server: McpServer): void {
       'claim_shop_voucher',
       {
         description:
-          '[Experimental — modifies your Shopee account] Claim (save) one of a shop’s vouchers into your voucher ' +
-          'wallet, via the shop page’s own Claim button. Get the code from get_shop_vouchers. A claim cannot be undone.',
+          "[Experimental: changes your Shopee account] Claim (save) one of a shop's vouchers into your voucher " +
+          'wallet by clicking the Claim button on the shop page. Get the code from get_shop_vouchers. ' +
+          'A claim cannot be undone.',
         inputSchema: {
           shopId: numericId('Numeric shop ID'),
           voucherCode: z.string().min(1).describe('Voucher code from get_shop_vouchers'),
@@ -262,7 +263,7 @@ export function registerActionTools(server: McpServer): void {
             }
             if (clicked !== 'ok') {
               throw new ToolError(
-                `The page’s voucher buttons didn’t line up with the shop’s voucher list (${clicked}), so nothing was clicked.`,
+                `The page's voucher buttons didn't line up with the shop's voucher list (${clicked}), so nothing was clicked.`,
               );
             }
             await waitForCollected(c, (x) => !!find(x, 'save_voucher'), 12000);
@@ -276,9 +277,9 @@ export function registerActionTools(server: McpServer): void {
         if (!succeeded(saved))
           throw new ToolError(`Shopee did not confirm claiming \`${voucherCode}\`.`);
         if (code && code !== voucherCode) {
-          return `⚠️ Shopee saved \`${code}\`, not \`${voucherCode}\` — check your voucher wallet.`;
+          return `⚠️ Shopee saved \`${code}\`, not \`${voucherCode}\`. Check your voucher wallet.`;
         }
-        return `🎟 Claimed \`${voucherCode}\` — ${target ? voucherBenefit(target) : 'saved'} — into your voucher wallet.`;
+        return `🎟 Claimed \`${voucherCode}\` (${target ? voucherBenefit(target) : 'saved'}) into your voucher wallet.`;
       },
     ),
   );
