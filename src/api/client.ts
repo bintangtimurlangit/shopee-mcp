@@ -12,7 +12,7 @@ type CaptureFn = (pageUrl: string, opts: CaptureOptions) => Promise<unknown>;
 type LoginCheckFn = () => Promise<boolean>;
 
 /** Shopee's anti-bot/anti-fraud rejection. */
-const ANTIBOT_ERROR = 90309999;
+export const ANTIBOT_ERROR = 90309999;
 
 export class ShopeeAPIError extends Error {
   override name = 'ShopeeAPIError';

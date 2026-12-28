@@ -15,6 +15,7 @@ import { registerCartTools } from './tools/cart.js';
 import { registerCheckoutTools } from './tools/checkout.js';
 import { registerAccountTools } from './tools/account.js';
 import { registerActionTools } from './tools/actions.js';
+import { registerChatTools } from './tools/chat.js';
 import { accountToolsSetting, initAccountMode, refreshAccountMode } from './account-mode.js';
 import { closeContext, DEBUG } from './browser/session.js';
 
@@ -53,6 +54,7 @@ async function main() {
   registerCartTools(server);
   registerCheckoutTools(server);
   registerActionTools(server);
+  registerChatTools(server);
 
   const transport = new StdioServerTransport();
   await server.connect(transport);

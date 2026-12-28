@@ -72,6 +72,7 @@ src/
     cart.ts         # get_cart, add_to_cart, update_cart_item
     checkout.ts     # preview_checkout
     actions.ts      # like_product, follow_shop, get_shop_vouchers, claim_shop_voucher
+    chat.ts         # read_chats, chat_seller
   utils/
     cache.ts        # in-memory TTL cache
     env.ts          # reads a duration setting from the environment

@@ -6,6 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Ver
 
 ## [Unreleased]
 
+### Added
+
+- **New account tools `read_chats` and `chat_seller`** (thanks [@Fahminurs](https://github.com/Fahminurs), #63). `read_chats` lists your chats with sellers and reads their messages, with product cards, quotes and automatic replies marked. `chat_seller` opens a shop's chat from a product or shop page, shows the recent messages, and drafts or sends yours. It only drafts unless you pass `dryRun: false`, and it holds a message when the seller has unread replies or you already asked the same thing.
+
 ## [0.4.0] - 2026-12-11
 
 ### Breaking

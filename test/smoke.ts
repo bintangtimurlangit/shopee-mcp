@@ -155,6 +155,13 @@ const CHECKS: Check[] = [
     args: { limit: 2 },
     expect: ['notifications'],
   },
+  // The list only: opening a chat would mark it as read.
+  {
+    tool: 'read_chats',
+    account: true,
+    args: { limit: 2 },
+    expect: ['Shopee Chats', 'No Shopee chat'],
+  },
 ];
 
 async function main() {

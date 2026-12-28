@@ -59,6 +59,20 @@ import {
 } from '../src/tools/account.js';
 import { shopVouchersFrom, formatShopVouchers } from '../src/tools/actions.js';
 import {
+  resolveChatTarget,
+  summarizeMessageContent,
+  mergeConversations,
+  formatConversationList,
+  formatMessageThread,
+  planChatTyping,
+  isAutoReplyMessage,
+  evaluateChatSendGuard,
+  confirmOpenChat,
+  findConversations,
+  sendVerdict,
+  registerChatTools,
+} from '../src/tools/chat.js';
+import {
   accountToolsSetting,
   registerAccountTool,
   setLoggedIn,
@@ -2676,4 +2690,421 @@ test('a note about what was left behind follows any kind of error', async () => 
     await text(new ShopeeAuthRequiredError()),
     /Not signed in[^]*\n⚠️ Check your cart\.$/,
   );
+});
+
+// ─── chat tools ──────────────────────────────────────────────────────────────
+
+test('resolveChatTarget: resolves explicit IDs, productUrl/url slugs, and shop-only targets', () => {
+  assert.deepEqual(resolveChatTarget({ shopId: '18498727', itemId: '18724141229' }), {
+    kind: 'product',
+    shopId: '18498727',
+    itemId: '18724141229',
+    pagePath: '/product/18498727/18724141229',
+  });
+  assert.deepEqual(
+    resolveChatTarget({
+      productUrl: 'https://shopee.co.id/Housing-Vivo-Y21-i.18498727.18724141229',
+    }),
+    {
+      kind: 'product',
+      shopId: '18498727',
+      itemId: '18724141229',
+      pagePath: '/product/18498727/18724141229',
+    },
+  );
+  assert.deepEqual(resolveChatTarget({ shopId: '18498727' }), {
+    kind: 'shop',
+    shopId: '18498727',
+    pagePath: '/shop/18498727',
+  });
+  assert.deepEqual(resolveChatTarget({ url: 'https://shopee.co.id/shop/18498727' }), {
+    kind: 'shop',
+    shopId: '18498727',
+    pagePath: '/shop/18498727',
+  });
+  assert.throws(() => resolveChatTarget({}), ToolError);
+  assert.throws(() => resolveChatTarget({ itemId: '18724141229' }), ToolError);
+  for (const url of [
+    'https://shopee.sg/shop/18498727',
+    'shopee.com.my/product/1/2',
+    'https://example.com/shop/1',
+    'https://notshopee.co.id/shop/1',
+    'https://a@shopee.sg/product/1/2',
+    'https://shopee.co.id@example.com/product/1/2',
+  ]) {
+    assert.throws(() => resolveChatTarget({ url }), /That link is for/, url);
+  }
+  assert.equal(resolveChatTarget({ url: 'https://www.shopee.co.id/shop/7' }).shopId, '7');
+  const shop7 = 'https://shopee.co.id/shop/7';
+  assert.throws(() => resolveChatTarget({ shopId: '1', url: shop7 }), /different shops/);
+  assert.throws(
+    () => resolveChatTarget({ url: shop7, productUrl: 'https://shopee.co.id/product/1/2' }),
+    /different shops/,
+  );
+});
+
+test('summarizeMessageContent: formats text, media, product, order, and voucher messages', () => {
+  assert.equal(summarizeMessageContent('text', { text: '  ready\nkak  ' }), 'ready kak');
+  assert.equal(summarizeMessageContent('image', {}), '[📷 Image]');
+  assert.equal(summarizeMessageContent('sticker', null), '[😊 Sticker]');
+  assert.equal(
+    summarizeMessageContent('product', { name: 'Backdoor Vivo Y21' }),
+    '[📦 Product: Backdoor Vivo Y21]',
+  );
+  assert.equal(
+    summarizeMessageContent('order', { order_sn: '261219ABC', text: 'Mohon diproses' }),
+    '[🧾 Order 261219ABC] Mohon diproses',
+  );
+  assert.equal(
+    summarizeMessageContent('voucher', { voucher_code: 'HEMAT10' }),
+    '[🎟 Voucher HEMAT10]',
+  );
+});
+
+test('mergeConversations & formatConversationList: deduplicates and folds in batch last message', () => {
+  const merged = mergeConversations(
+    [
+      {
+        id: 'c1',
+        to_id: 100,
+        to_name: 'abk_store',
+        to_shop_id: 18498727,
+        unread_count: 0,
+        last_message_time: '2026-12-19T18:12:28+07:00',
+        latest_message_type: 'text',
+        latest_message_content: { text: 'stok ready kak' },
+        latest_message_from_id: 100,
+      },
+      {
+        id: 'c2',
+        to_id: 200,
+        to_name: 'CAHAYA_STORE25',
+        to_shop_id: 273383097,
+        unread_count: 2,
+        latest_message_content: { text: '' },
+      },
+    ],
+    [
+      {
+        id: 'c1',
+        to_id: 100,
+        to_name: 'abk_store',
+        to_shop_id: 18498727,
+        pinned: true,
+        last_message_time: '2026-12-19T18:12:28+07:00',
+        latest_message_type: 'text',
+        latest_message_content: { text: 'stok ready kak' },
+        latest_message_from_id: 100,
+      },
+    ],
+    {
+      c2: {
+        id: 'm2',
+        from_id: 200,
+        type: 'text',
+        content: { text: 'no garansi kak' },
+        created_at: '2026-09-23T23:30:04+07:00',
+      },
+    },
+  );
+  assert.equal(merged.length, 2);
+  assert.equal(merged[0].pinned, true);
+  const text = formatConversationList(merged, { limit: 10, totalUnread: 2 });
+  assert.ok(text.includes('🔴 2 unread'));
+  assert.ok(text.includes('**abk_store** · Shop ID `18498727` 📌'));
+  assert.ok(text.includes('🏪 Seller: stok ready kak'));
+  assert.ok(text.includes('**CAHAYA_STORE25** · Shop ID `273383097` 🔴 2 unread'));
+  assert.ok(text.includes('🏪 Seller: no garansi kak'));
+});
+
+test('formatMessageThread: sorts chronological order and labels buyer vs seller', () => {
+  const out = formatMessageThread(
+    'abk_store',
+    '18498727',
+    [
+      {
+        id: '2',
+        from_shop_id: 18498727,
+        from_user_name: 'abk_store',
+        type: 'text',
+        content: { text: 'Ready warna Midnight Blue kak' },
+        created_timestamp: 2000,
+        created_at: '2026-12-19T18:12:28+07:00',
+      },
+      {
+        id: '1',
+        from_shop_id: 530370884,
+        from_user_name: 'fahmishark18',
+        type: 'text',
+        content: { text: 'Halo kak, Vivo Y21 ready?' },
+        created_timestamp: 1000,
+        created_at: '2026-12-19T18:10:00+07:00',
+      },
+    ],
+    10,
+  );
+  const idxBuyer = out.indexOf('**🧑 You:** Halo kak, Vivo Y21 ready?');
+  const idxSeller = out.indexOf('**🏪 abk_store:** Ready warna Midnight Blue kak');
+  assert.ok(idxBuyer > 0 && idxSeller > idxBuyer, 'buyer question appears before seller reply');
+});
+
+test('registerChatTools: exposes read_chats and chat_seller while logged in with dryRun=true default', async () => {
+  const server = new McpServer({ name: 'test', version: '0.0.0' });
+  setLoggedIn(true);
+  registerChatTools(server);
+  const client = new Client({ name: 'c', version: '0.0.0' });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(a), client.connect(b)]);
+  const { tools } = await client.listTools();
+  const names = tools.map((t) => t.name);
+  assert.ok(names.includes('read_chats'));
+  assert.ok(names.includes('chat_seller'));
+  const chatSeller = tools.find((t) => t.name === 'chat_seller')!;
+  const props = (chatSeller.inputSchema as { properties?: Record<string, { default?: unknown }> })
+    .properties;
+  assert.equal(props?.dryRun?.default, true);
+  setLoggedIn(false);
+  const afterLogout = await client.listTools();
+  assert.ok(!afterLogout.tools.some((t) => t.name === 'chat_seller'));
+  await client.close();
+});
+
+test('planChatTyping: disables artificial typos and caps budget <= 2s via keystrokes or hybrid paste', () => {
+  const tinyPlan = planChatTyping('Ready?', 2000);
+  assert.equal(tinyPlan.mode, 'keystrokes');
+  assert.equal(tinyPlan.typedText, 'Ready?');
+  assert.equal(tinyPlan.humanConfig.mistype_chance, 0);
+  assert.equal(tinyPlan.humanConfig.typing_pause_chance, 0);
+
+  const normalPlan = planChatTyping('Halo Kak, stok Vivo Y21 Midnight Blue ready?', 2000);
+  assert.equal(normalPlan.mode, 'hybrid_paste');
+  assert.equal([...normalPlan.typedText].length, 5);
+  assert.equal(normalPlan.humanConfig.mistype_chance, 0);
+});
+
+test('planChatTyping: never types a line break, because Enter sends the message', () => {
+  assert.equal(planChatTyping('Halo\nkak, stok ready?').typedText, 'Halo');
+  for (const message of ['Halo\nkak, stok ready?', 'ok\nya', 'a\tb', 'Min\n\nready ga?']) {
+    const plan = planChatTyping(message);
+    assert.doesNotMatch(plan.typedText, /\p{Cc}/u, JSON.stringify(message));
+    assert.equal(plan.mode, 'hybrid_paste', JSON.stringify(message));
+  }
+});
+
+test('confirmOpenChat: needs the right shop and a loaded history', () => {
+  const redirection = { id: 'c1', to_id: 100, to_name: 'Toko A', to_shop_id: 1, unread_count: 0 };
+  const history = new Map([['c1', [{ id: 'm1' }]]]);
+  const evidence = { redirection, messagesByConv: history, conversations: null };
+  assert.deepEqual(confirmOpenChat(evidence, '1'), {
+    id: 'c1',
+    sellerName: 'Toko A',
+    sellerUserId: 100,
+    messages: [{ id: 'm1' }],
+    unreadCount: 0,
+  });
+
+  assert.throws(() => confirmOpenChat({ ...evidence, redirection: null }, '1'), /did not confirm/);
+  assert.throws(() => confirmOpenChat(evidence, '2'), /did not confirm/);
+  const otherThread = new Map([['c7', [{ id: 'm7' }]]]);
+  assert.throws(
+    () => confirmOpenChat({ ...evidence, messagesByConv: otherThread }, '1'),
+    /history did not load/,
+  );
+});
+
+test('confirmOpenChat: a chat that does not exist yet has an empty history', () => {
+  const redirection = { id: 'c1', to_shop_id: 1, unread_count: 0, faking: true };
+  const chat = confirmOpenChat(
+    { redirection, messagesByConv: new Map(), conversations: null },
+    '1',
+  );
+  assert.deepEqual(chat.messages, []);
+});
+
+test('confirmOpenChat: takes the larger unread count, and keeps an unknown one unknown', () => {
+  const messagesByConv = new Map([['c1', []]]);
+  const redirection = { id: 'c1', to_shop_id: 1, unread_count: 2 };
+  const listed = [{ id: 'c1', unread_count: 0 }];
+  assert.equal(
+    confirmOpenChat({ redirection, messagesByConv, conversations: listed }, '1').unreadCount,
+    2,
+  );
+  const silent = { id: 'c1', to_shop_id: 1 };
+  assert.equal(
+    confirmOpenChat({ redirection: silent, messagesByConv, conversations: listed }, '1')
+      .unreadCount,
+    undefined,
+  );
+});
+
+test('findConversations: an exact name wins, and a partial one returns every match', () => {
+  const abc = { id: 'c2', to_name: 'Toko ABC', to_shop_id: 2 };
+  const a = { id: 'c1', to_name: 'Toko A', to_shop_id: 1 };
+  assert.deepEqual(findConversations([abc, a], 'toko a'), [a]);
+  assert.deepEqual(findConversations([abc, a], '2'), [abc]);
+  assert.deepEqual(findConversations([abc, a], 'toko'), [abc, a]);
+  assert.deepEqual(findConversations([abc, a], 'lain'), []);
+});
+
+test('sendVerdict: only the saved message, with its ID, counts as sent', () => {
+  assert.deepEqual(sendVerdict(200, { id: 'm9', request_id: 'r9' }), { outcome: 'sent' });
+  assert.deepEqual(sendVerdict(200, { error: 'message_blocked', id: 'm9' }), {
+    outcome: 'refused',
+    reason: 'message_blocked',
+  });
+  for (const message_option of [16, 66496]) {
+    assert.equal(sendVerdict(200, { id: 'm9', message_option }).outcome, 'refused');
+  }
+  assert.deepEqual(sendVerdict(200, { id: 'm9', message_option: 64 }), { outcome: 'sent' });
+  assert.deepEqual(sendVerdict(403, { message: 'from_user_is_frozen' }), {
+    outcome: 'refused',
+    reason: 'from_user_is_frozen',
+  });
+  for (const [status, body] of [
+    [200, {}],
+    [200, null],
+    [502, null],
+    [0, undefined],
+  ] as const) {
+    assert.deepEqual(sendVerdict(status, body), { outcome: 'unconfirmed' }, String(status));
+  }
+});
+
+test('summarizeMessageContent: decodes real Shopee variation_card with variant name, Rp price, and stock', () => {
+  const summary = summarizeMessageContent('variation_card', {
+    product_id: 18724141229,
+    shop_id: 18498727,
+    model_id: 230800956851,
+    item_card_v2: {
+      shop_id: 18498727,
+      item_id: 18724141229,
+      name: { text: 'BACK CASING VIVO Y21 FULLSET + BEZEL' },
+      item_model_v2: [
+        {
+          model_id: 230800956851,
+          name: { text: 'MIDNIGHT BLUE' },
+          display_price: { discount_price: '6207700000', currency: 'IDR' },
+          stock: 512,
+        },
+      ],
+    },
+  });
+  assert.ok(summary.includes('📦 Product Variant: BACK CASING VIVO Y21 FULLSET + BEZEL'));
+  assert.ok(summary.includes('Variant: MIDNIGHT BLUE'));
+  assert.ok(summary.includes('Rp62.077'));
+  assert.ok(summary.includes('stock: 512'));
+  assert.ok(summary.includes('ID 18498727/18724141229'));
+});
+
+test('formatMessageThread: distinguishes auto-reply from human seller, quotes replies, and tracks product switch', () => {
+  const products = new Map([[18724141229, { id: 18724141229, name: 'Housing Vivo Y21' }]]);
+  const out = formatMessageThread(
+    'abk_store',
+    '18498727',
+    [
+      {
+        id: '3',
+        from_shop_id: 18498727,
+        from_user_name: 'abk_store',
+        type: 'text',
+        content: { text: 'Sudah termasuk kaca kamera kak' },
+        quoted_msg: { type: 'text', content: { text: 'kak udah sama kaca kamera?' } },
+        created_timestamp: 3000,
+        created_at: '2026-12-19T18:12:28+07:00',
+        status: 'normal',
+      },
+      {
+        id: '2',
+        from_shop_id: 530370884,
+        from_user_name: 'fahmishark18',
+        type: 'text',
+        content: { text: 'kak udah sama kaca kamera?' },
+        source_type: 'product',
+        source_content: { shop_id: 18498727, product_id: 18724141229 },
+        created_timestamp: 2000,
+        created_at: '2026-12-19T18:05:34+07:00',
+      },
+      {
+        id: '1',
+        from_shop_id: 18498727,
+        from_user_name: 'abk_store',
+        type: 'text',
+        content: { text: 'Selamat datang di ABK_STORE' },
+        status: 'auto_reply',
+        source: 'server',
+        created_timestamp: 1000,
+        created_at: '2026-12-19T13:54:41+07:00',
+      },
+    ],
+    10,
+    18500063,
+    { products, targetItemId: '99999999' },
+  );
+  assert.equal(isAutoReplyMessage({ id: '1', status: 'auto_reply' }), true);
+  assert.ok(out.includes('🤖 abk_store [Auto-Reply]'));
+  assert.ok(out.includes('Context switched to product: Housing Vivo Y21'));
+  assert.ok(out.includes('Replying to: "kak udah sama kaca kamera?"'));
+  assert.ok(out.includes('Seller replied last'));
+  assert.ok(out.includes('Product Switch:'));
+});
+
+test('evaluateChatSendGuard: blocks duplicate question and unread seller replies unless force=true', () => {
+  const msgs = [
+    {
+      id: '1',
+      from_shop_id: 530370884,
+      type: 'text',
+      content: { text: 'Ready kak?' },
+      created_timestamp: 100,
+    },
+    {
+      id: '2',
+      from_shop_id: 18498727,
+      type: 'text',
+      content: { text: 'Ready warna hitam kak' },
+      status: 'normal',
+      created_timestamp: 200,
+    },
+  ];
+  const dup = evaluateChatSendGuard({
+    message: 'ready kak?!',
+    messages: msgs,
+    shopId: '18498727',
+  });
+  assert.equal(dup.allowed, false);
+  assert.equal(dup.reason, 'duplicate_message');
+
+  const unread = evaluateChatSendGuard({
+    message: 'Oke siap kak, kirim hari ini bisa?',
+    unreadCount: 1,
+    messages: msgs,
+    shopId: '18498727',
+  });
+  assert.equal(unread.allowed, false);
+  assert.equal(unread.reason, 'unread_seller_reply');
+
+  const forced = evaluateChatSendGuard({
+    message: 'Oke siap kak, kirim hari ini bisa?',
+    unreadCount: 1,
+    messages: msgs,
+    shopId: '18498727',
+    force: true,
+  });
+  assert.equal(forced.allowed, true);
+});
+
+test('evaluateChatSendGuard: a message without letters or digits can still be a duplicate', () => {
+  const sent = { id: '1', from_shop_id: 99, type: 'text', content: { text: '👍' } };
+  const guard = { messages: [sent], unreadCount: 0, shopId: '1' };
+  assert.equal(evaluateChatSendGuard({ ...guard, message: '👍' }).reason, 'duplicate_message');
+  assert.equal(evaluateChatSendGuard({ ...guard, message: '???' }).allowed, true);
+  const filtered = { ...guard, messages: [{ ...sent, message_option: 16 }] };
+  assert.equal(evaluateChatSendGuard({ ...filtered, message: '👍' }).allowed, true);
+});
+
+test('evaluateChatSendGuard: holds when the unread count is unknown or no message explains it', () => {
+  const draft = { message: 'Jadi beli ya', messages: [], shopId: '1' };
+  assert.equal(evaluateChatSendGuard(draft).reason, 'unread_seller_reply');
+  assert.equal(evaluateChatSendGuard({ ...draft, unreadCount: 2 }).reason, 'unread_seller_reply');
+  assert.equal(evaluateChatSendGuard({ ...draft, unreadCount: 0 }).allowed, true);
 });
