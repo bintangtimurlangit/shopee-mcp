@@ -4,7 +4,7 @@
  * `webchat/api`) inside the signed-in CloakBrowser session.
  */
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import type { Page, Response } from 'playwright-core';
+import type { Page, Request, Response } from 'playwright-core';
 import { z } from 'zod';
 import { accountToolsSetting, registerAccountTool, setLoggedIn } from '../account-mode.js';
 import {
@@ -35,6 +35,9 @@ const HYBRID_PREFIX_CHARS = 5;
 
 /** How long a chat that does not exist yet gets to show a history before it counts as empty. */
 const NEW_CHAT_HISTORY_MS = 6000;
+
+/** How many recent messages `chat_seller` shows with its answer. */
+const CONTEXT_MESSAGES = 8;
 
 /** Shopee's chat app sends a message with a POST here. */
 const SEND_REQUEST = /\/webchat\/api\/[^?]*\/messages(\?|$)/;
@@ -146,6 +149,7 @@ export interface WebchatMessage {
   created_at?: string;
   status?: string;
   source?: string;
+  message_option?: number;
 }
 
 interface WebchatRedirection {
@@ -174,26 +178,28 @@ export function resolveChatTarget(args: {
   url?: string;
   productUrl?: string;
 }): ChatTarget {
-  const rawUrl = args.productUrl ?? args.url ?? '';
-  // The same ID is another shop on another country's Shopee.
   const site = new URL(BASE_URL).host;
-  const host = /^\s*(?:https?:\/\/)?([\w-]+(?:\.[\w-]+)+)/i.exec(rawUrl)?.[1].toLowerCase();
-  if (host && host !== site && !host.endsWith(`.${site}`)) {
-    throw new ToolError(`That link is for ${host}, but this server uses ${site}.`);
-  }
-  const linked: Partial<ProductIds> = parseProductUrl(rawUrl) ?? {
-    shopId: /\/shop\/(\d+)/.exec(rawUrl)?.[1],
-  };
-  for (const key of ['shopId', 'itemId'] as const) {
-    if (args[key] && linked[key] && args[key] !== linked[key]) {
-      throw new ToolError(
-        `\`${key}\` is ${args[key]}, but the link says ${linked[key]}. Pass one.`,
-      );
+  let { shopId, itemId } = args;
+  for (const link of [args.productUrl, args.url]) {
+    if (!link) continue;
+    // The same ID is another shop on another country's Shopee.
+    const host = /^\s*(?:https?:\/\/)?(?:[^/@]*@)?([\w-]+(?:\.[\w-]+)+)/i.exec(link)?.[1];
+    if (host && !`.${host.toLowerCase()}`.endsWith(`.${site}`)) {
+      throw new ToolError(`That link is for ${host}, but this server uses ${site}.`);
     }
+    const linked: Partial<ProductIds> = parseProductUrl(link) ?? {
+      shopId: /\/shop\/(\d+)/.exec(link)?.[1],
+    };
+    if (
+      (shopId && linked.shopId && shopId !== linked.shopId) ||
+      (itemId && linked.itemId && itemId !== linked.itemId)
+    ) {
+      throw new ToolError('The IDs and links you passed are for different shops or products.');
+    }
+    shopId ??= linked.shopId;
+    itemId ??= linked.itemId;
   }
 
-  const shopId = args.shopId ?? linked.shopId;
-  const itemId = args.itemId ?? linked.itemId;
   if (!shopId) {
     throw new ToolError(
       'Please provide `shopId` (with optional `itemId`), or a Shopee `productUrl` / `url`.',
@@ -202,6 +208,15 @@ export function resolveChatTarget(args: {
   return itemId
     ? { kind: 'product', shopId, itemId, pagePath: `/product/${shopId}/${itemId}` }
     : { kind: 'shop', shopId, pagePath: `/shop/${shopId}` };
+}
+
+/**
+ * Whether Shopee saved a message without delivering it. `message_option` is a
+ * set of flags: 16 marks filtered words, and 66496 its cancel-order warning.
+ */
+function wasNotDelivered(messageOption: unknown): boolean {
+  const flags = Number(messageOption ?? 0);
+  return [16, 66496].some((flag) => (flags & flag) === flag);
 }
 
 /** Whether Shopee tagged a message as an automated greeting / FAQ bot reply rather than a human seller. */
@@ -505,7 +520,9 @@ export function formatMessageThread(
       ? auto
         ? `🤖 ${m.from_user_name || shopName} [Auto-Reply]`
         : `🏪 ${m.from_user_name || shopName}`
-      : '🧑 You';
+      : wasNotDelivered(m.message_option)
+        ? '🧑 You [Not delivered]'
+        : '🧑 You';
     const time = formatChatTime(m.created_at, m.created_timestamp);
 
     let quotePrefix = '';
@@ -602,6 +619,7 @@ export function evaluateChatSendGuard(opts: {
     const dup = recent.find(
       (m) =>
         !isSellerMessage(m, opts.shopId, opts.sellerUserId) &&
+        !wasNotDelivered(m.message_option) &&
         (m.type ?? 'text') === 'text' &&
         normalizeForDuplicateCheck(String(m.content?.text ?? '')) === normDraft,
     );
@@ -630,6 +648,7 @@ export function evaluateChatSendGuard(opts: {
 
 /** The seller chat on screen, once Shopee has confirmed whose it is and its history has loaded. */
 export interface OpenChat {
+  id: string;
   sellerName: string | undefined;
   sellerUserId: number | undefined;
   messages: WebchatMessage[];
@@ -658,6 +677,7 @@ export function confirmOpenChat(state: ChatEvidence, shopId: string): OpenChat {
   }
   const listed = state.conversations?.find((c) => c.id === redirection.id)?.unread_count ?? 0;
   return {
+    id: redirection.id,
     sellerName: redirection.to_name,
     sellerUserId: redirection.to_id,
     messages,
@@ -682,9 +702,6 @@ export function findConversations(
   return exact.length > 0 ? exact : conversations.filter((c) => nameOf(c).includes(needle));
 }
 
-/** `message_option` flags on a message Shopee saved but did not deliver: filtered words, and its cancel-order warning. */
-const NOT_DELIVERED_OPTIONS = [16, 66496];
-
 export type SendVerdict =
   { outcome: 'sent' } | { outcome: 'unconfirmed' } | { outcome: 'refused'; reason: string };
 
@@ -697,8 +714,7 @@ export function sendVerdict(status: number, body: unknown): SendVerdict {
     string,
     unknown
   >;
-  const option = Number(message_option ?? 0);
-  if (NOT_DELIVERED_OPTIONS.some((flag) => (option & flag) === flag)) {
+  if (wasNotDelivered(message_option)) {
     return { outcome: 'refused', reason: "blocked by Shopee's message filter" };
   }
   const failure = error || error_code;
@@ -951,12 +967,22 @@ function attachWebchatCollector(page: Page): {
   };
 }
 
+/** The conversation a send request is for. */
+function sentTo(request: Request): string | undefined {
+  return /"conversation_id":\s*"?(\w+)/.exec(request.postData() ?? '')?.[1];
+}
+
 /**
  * Unread counts, by shop ID, of chats whose messages no reply has shown yet.
  * Opening a chat marks it read on Shopee, so without this a retry after a
  * failed or cancelled call would find nothing unread and send.
  */
 const unshownReplies = new Map<string, number>();
+
+/** Forget a chat's unread count once a reply has shown at least that many of its messages. */
+function markShown(shopId: string, shown: number): void {
+  if ((unshownReplies.get(shopId) ?? 0) <= shown) unshownReplies.delete(shopId);
+}
 
 /** Click the page's "Chat Sekarang" / "Chat" button and wait until `shopId`'s chat and its history are open. */
 async function openSellerChatOnPage(
@@ -1074,8 +1100,8 @@ export function registerChatTools(server: McpServer): void {
       ) => {
         assertAccountToolsAllowed();
 
-        const rawUrl = productUrl ?? url;
-        const target = shopId || rawUrl ? resolveChatTarget({ shopId, url: rawUrl }) : undefined;
+        const target =
+          shopId || productUrl || url ? resolveChatTarget({ shopId, productUrl, url }) : undefined;
         const resolvedShopId = target?.shopId;
         const targetItemId = target?.kind === 'product' ? target.itemId : undefined;
 
@@ -1118,12 +1144,13 @@ export function registerChatTools(server: McpServer): void {
               }
             },
           });
-          if (!signal.aborted) unshownReplies.delete(resolvedShopId);
+          if (!signal.aborted) markShown(resolvedShopId, limit);
           return thread;
         }
 
         // Mode 2: Open floating mini-chat drawer on Shopee home page
-        return shopeeCaptureAll(shopeeUrl('/'), {
+        const shown = new Map<string, number>();
+        const reply = await shopeeCaptureAll(shopeeUrl('/'), {
           apiMatches: ['pages/get_category_tree'],
           interact: async (page, got) => {
             setLoggedIn(true);
@@ -1198,7 +1225,7 @@ export function registerChatTools(server: McpServer): void {
                         : 'Retry in a moment.'),
                   );
                 }
-                if (!signal.aborted) unshownReplies.delete(shopKey);
+                shown.set(shopKey, msgLimit);
                 return formatMessageThread(
                   targetLabel,
                   conv.to_shop_id,
@@ -1259,6 +1286,8 @@ export function registerChatTools(server: McpServer): void {
             }
           },
         });
+        if (!signal.aborted) shown.forEach((count, shop) => markShown(shop, count));
+        return reply;
       },
     ),
   );
@@ -1327,6 +1356,8 @@ export function registerChatTools(server: McpServer): void {
         const target = resolveChatTarget(targetArgs);
         const stateApi = target.kind === 'product' ? 'pdp/get_pc' : 'shop/get_shop_base_v2';
 
+        // What became of a message that left the browser. An error on the page afterwards must not hide it.
+        let outcome: string | ToolError | undefined;
         const reply = await shopeeCaptureAll(shopeeUrl(target.pagePath), {
           apiMatches: [stateApi],
           interact: async (page, got) => {
@@ -1370,7 +1401,7 @@ export function registerChatTools(server: McpServer): void {
                 activeSeller,
                 target.shopId,
                 chat.messages,
-                8,
+                CONTEXT_MESSAGES,
                 chat.sellerUserId,
                 {
                   products: collector.state.productsById,
@@ -1468,19 +1499,22 @@ export function registerChatTools(server: McpServer): void {
               }
 
               if (signal.aborted) throw new ToolError('The call was cancelled. Nothing was sent.');
-              // Someone can open another chat in the browser window, so check the message as it leaves.
-              let strayed = false;
-              await page.route(SEND_REQUEST, async (route) => {
-                const request = route.request();
-                if (request.method() !== 'POST') return route.fallback();
-                const sentTo = /"conversation_id":\s*"?(\w+)/.exec(request.postData() ?? '')?.[1];
-                if (sentTo === collector.state.redirection?.id) return route.fallback();
-                strayed = true;
-                return route.fulfill({ status: 403, json: { message: 'wrong_conversation' } });
+              // Someone can open another chat in the browser window, so check the message as it
+              // leaves. Once ours is out, the others are theirs.
+              let left: 'ours' | 'stray' | undefined;
+              await page.route(SEND_REQUEST, (route) => {
+                if (route.request().method() !== 'POST' || left === 'ours') return route.fallback();
+                left ??= sentTo(route.request()) === chat.id ? 'ours' : 'stray';
+                return left === 'ours'
+                  ? route.fallback()
+                  : route.fulfill({ status: 403, json: { message: 'wrong_conversation' } });
               });
               const sendResponse = page
                 .waitForResponse(
-                  (r: Response) => SEND_REQUEST.test(r.url()) && r.request().method() === 'POST',
+                  (r: Response) =>
+                    SEND_REQUEST.test(r.url()) &&
+                    r.request().method() === 'POST' &&
+                    (left === 'stray' || sentTo(r.request()) === chat.id),
                   { timeout: 15000 },
                 )
                 .catch(() => null);
@@ -1493,7 +1527,7 @@ export function registerChatTools(server: McpServer): void {
 
               const response = await sendResponse;
               const body: unknown = await response?.json().catch(() => null);
-              if (strayed) {
+              if (left === 'stray') {
                 throw new ToolError(
                   'Another chat was open in the browser window, so the message was stopped. Nothing was sent.',
                 );
@@ -1508,15 +1542,14 @@ export function registerChatTools(server: McpServer): void {
                 );
               }
               if (verdict.outcome === 'unconfirmed') {
-                throw new ToolError(
+                outcome = new ToolError(
                   'Shopee did not confirm the message, so it may or may not have been sent. ' +
                     'Check the chat with `read_chats` before you try again.',
                 );
+                throw outcome;
               }
 
-              // A captcha on the product page must not turn a sent message into an error.
-              got.length = 0;
-              return [
+              outcome = [
                 `✅ **Message sent to ${activeSeller}** (Shop ID \`${target.shopId}\`)`,
                 contextLine,
                 `💬 Sent: "${message}"`,
@@ -1525,13 +1558,17 @@ export function registerChatTools(server: McpServer): void {
                 '---',
                 contextBlock,
               ].join('\n');
+              return outcome;
             } finally {
               await page.unroute(SEND_REQUEST).catch(() => {});
               await collector.detach();
             }
           },
+        }).catch((e: unknown) => {
+          if (typeof outcome === 'string') return outcome;
+          throw outcome ?? e;
         });
-        if (!signal.aborted) unshownReplies.delete(target.shopId);
+        if (!signal.aborted) markShown(target.shopId, CONTEXT_MESSAGES);
         return reply;
       },
     ),

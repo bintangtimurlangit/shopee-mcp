@@ -2729,13 +2729,17 @@ test('resolveChatTarget: resolves explicit IDs, productUrl/url slugs, and shop-o
     'shopee.com.my/product/1/2',
     'https://example.com/shop/1',
     'https://notshopee.co.id/shop/1',
+    'https://a@shopee.sg/product/1/2',
+    'https://shopee.co.id@example.com/product/1/2',
   ]) {
     assert.throws(() => resolveChatTarget({ url }), /That link is for/, url);
   }
   assert.equal(resolveChatTarget({ url: 'https://www.shopee.co.id/shop/7' }).shopId, '7');
+  const shop7 = 'https://shopee.co.id/shop/7';
+  assert.throws(() => resolveChatTarget({ shopId: '1', url: shop7 }), /different shops/);
   assert.throws(
-    () => resolveChatTarget({ shopId: '1', url: 'https://shopee.co.id/shop/7' }),
-    /link says 7/,
+    () => resolveChatTarget({ url: shop7, productUrl: 'https://shopee.co.id/product/1/2' }),
+    /different shops/,
   );
 });
 
@@ -2892,6 +2896,7 @@ test('confirmOpenChat: needs the right shop and a loaded history', () => {
   const history = new Map([['c1', [{ id: 'm1' }]]]);
   const evidence = { redirection, messagesByConv: history, conversations: null };
   assert.deepEqual(confirmOpenChat(evidence, '1'), {
+    id: 'c1',
     sellerName: 'Toko A',
     sellerUserId: 100,
     messages: [{ id: 'm1' }],
@@ -3093,6 +3098,8 @@ test('evaluateChatSendGuard: a message without letters or digits can still be a 
   const guard = { messages: [sent], unreadCount: 0, shopId: '1' };
   assert.equal(evaluateChatSendGuard({ ...guard, message: '👍' }).reason, 'duplicate_message');
   assert.equal(evaluateChatSendGuard({ ...guard, message: '???' }).allowed, true);
+  const filtered = { ...guard, messages: [{ ...sent, message_option: 16 }] };
+  assert.equal(evaluateChatSendGuard({ ...filtered, message: '👍' }).allowed, true);
 });
 
 test('evaluateChatSendGuard: holds when the unread count is unknown or no message explains it', () => {
