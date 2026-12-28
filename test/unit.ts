@@ -67,6 +67,9 @@ import {
   planChatTyping,
   isAutoReplyMessage,
   evaluateChatSendGuard,
+  confirmOpenChat,
+  findConversations,
+  sendVerdict,
   registerChatTools,
 } from '../src/tools/chat.js';
 import {
@@ -2862,6 +2865,88 @@ test('planChatTyping: disables artificial typos and caps budget <= 2s via keystr
   assert.equal(normalPlan.humanConfig.mistype_chance, 0);
 });
 
+test('planChatTyping: never types a line break, because Enter sends the message', () => {
+  assert.equal(planChatTyping('Halo\nkak, stok ready?').typedText, 'Halo');
+  for (const message of ['Halo\nkak, stok ready?', 'ok\nya', 'a\tb', 'Min\n\nready ga?']) {
+    const plan = planChatTyping(message);
+    assert.doesNotMatch(plan.typedText, /\p{Cc}/u, JSON.stringify(message));
+    assert.equal(plan.mode, 'hybrid_paste', JSON.stringify(message));
+  }
+});
+
+test('confirmOpenChat: needs the right shop and a loaded history', () => {
+  const redirection = { id: 'c1', to_id: 100, to_name: 'Toko A', to_shop_id: 1, unread_count: 0 };
+  const history = new Map([['c1', [{ id: 'm1' }]]]);
+  const evidence = { redirection, messagesByConv: history, conversations: null };
+  assert.deepEqual(confirmOpenChat(evidence, '1'), {
+    sellerName: 'Toko A',
+    sellerUserId: 100,
+    messages: [{ id: 'm1' }],
+    unreadCount: 0,
+  });
+
+  assert.throws(() => confirmOpenChat({ ...evidence, redirection: null }, '1'), /did not confirm/);
+  assert.throws(() => confirmOpenChat(evidence, '2'), /did not confirm/);
+  const otherThread = new Map([['c7', [{ id: 'm7' }]]]);
+  assert.throws(
+    () => confirmOpenChat({ ...evidence, messagesByConv: otherThread }, '1'),
+    /history did not load/,
+  );
+});
+
+test('confirmOpenChat: a chat that does not exist yet has an empty history', () => {
+  const redirection = { id: 'c1', to_shop_id: 1, unread_count: 0, faking: true };
+  const chat = confirmOpenChat(
+    { redirection, messagesByConv: new Map(), conversations: null },
+    '1',
+  );
+  assert.deepEqual(chat.messages, []);
+});
+
+test('confirmOpenChat: takes the larger unread count, and keeps an unknown one unknown', () => {
+  const messagesByConv = new Map([['c1', []]]);
+  const redirection = { id: 'c1', to_shop_id: 1, unread_count: 2 };
+  const listed = [{ id: 'c1', unread_count: 0 }];
+  assert.equal(
+    confirmOpenChat({ redirection, messagesByConv, conversations: listed }, '1').unreadCount,
+    2,
+  );
+  const silent = { id: 'c1', to_shop_id: 1 };
+  assert.equal(
+    confirmOpenChat({ redirection: silent, messagesByConv, conversations: null }, '1').unreadCount,
+    undefined,
+  );
+});
+
+test('findConversations: an exact name wins, and a partial one returns every match', () => {
+  const abc = { id: 'c2', to_name: 'Toko ABC', to_shop_id: 2 };
+  const a = { id: 'c1', to_name: 'Toko A', to_shop_id: 1 };
+  assert.deepEqual(findConversations([abc, a], 'toko a'), [a]);
+  assert.deepEqual(findConversations([abc, a], '2'), [abc]);
+  assert.deepEqual(findConversations([abc, a], 'toko'), [abc, a]);
+  assert.deepEqual(findConversations([abc, a], 'lain'), []);
+});
+
+test('sendVerdict: only the saved message, with its ID, counts as sent', () => {
+  assert.deepEqual(sendVerdict(200, { id: 'm9', request_id: 'r9' }), { outcome: 'sent' });
+  assert.deepEqual(sendVerdict(200, { error: 'message_blocked', id: 'm9' }), {
+    outcome: 'refused',
+    reason: 'message_blocked',
+  });
+  assert.deepEqual(sendVerdict(403, { message: 'from_user_is_frozen' }), {
+    outcome: 'refused',
+    reason: 'from_user_is_frozen',
+  });
+  for (const [status, body] of [
+    [200, {}],
+    [200, null],
+    [502, null],
+    [0, undefined],
+  ] as const) {
+    assert.deepEqual(sendVerdict(status, body), { outcome: 'unconfirmed' }, String(status));
+  }
+});
+
 test('summarizeMessageContent: decodes real Shopee variation_card with variant name, Rp price, and stock', () => {
   const summary = summarizeMessageContent('variation_card', {
     product_id: 18724141229,
@@ -2983,4 +3068,11 @@ test('evaluateChatSendGuard: blocks duplicate question and unread seller replies
     force: true,
   });
   assert.equal(forced.allowed, true);
+});
+
+test('evaluateChatSendGuard: holds when the unread count is unknown or no message explains it', () => {
+  const draft = { message: 'Jadi beli ya', messages: [], shopId: '1' };
+  assert.equal(evaluateChatSendGuard(draft).reason, 'unread_seller_reply');
+  assert.equal(evaluateChatSendGuard({ ...draft, unreadCount: 2 }).reason, 'unread_seller_reply');
+  assert.equal(evaluateChatSendGuard({ ...draft, unreadCount: 0 }).allowed, true);
 });

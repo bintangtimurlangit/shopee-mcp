@@ -7,7 +7,13 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { Page, Response } from 'playwright-core';
 import { z } from 'zod';
 import { accountToolsSetting, registerAccountTool, setLoggedIn } from '../account-mode.js';
-import { collectedJson, shopeeCaptureAll, shopeeUrl } from '../api/client.js';
+import {
+  ANTIBOT_ERROR,
+  checkShopeeJson,
+  collectedJson,
+  shopeeCaptureAll,
+  shopeeUrl,
+} from '../api/client.js';
 import { BASE_URL, CURRENCY, clickButton, pollUntil, waitForButton } from '../browser/session.js';
 import type { PdpResponse, ShopBaseResponse } from '../api/types.js';
 import { ToolError } from '../utils/errors.js';
@@ -37,14 +43,21 @@ export interface FastTypingPlan {
  * Compute a CloakBrowser `human_config` override (and whether to hybrid-paste
  * long messages) so focusing + filling the chat box finishes within `budgetMs`
  * (default 2000ms) with zero artificial typos while keeping real keystroke events.
+ *
+ * Only text before the first control character is typed. A typed newline is an
+ * Enter press, which sends the message; pasted, it is only a line break.
  */
 export function planChatTyping(
   message: string,
   budgetMs: number = MAX_CHAT_TYPING_MS,
 ): FastTypingPlan {
   const chars = [...message];
-  const mode = chars.length <= FULL_KEYSTROKE_CHAR_LIMIT ? 'keystrokes' : 'hybrid_paste';
-  const typedChars = mode === 'keystrokes' ? chars : chars.slice(0, HYBRID_PREFIX_CHARS);
+  const typeable = [...message.split(/\p{Cc}/u, 1)[0]];
+  const mode =
+    chars.length <= FULL_KEYSTROKE_CHAR_LIMIT && typeable.length === chars.length
+      ? 'keystrokes'
+      : 'hybrid_paste';
+  const typedChars = mode === 'keystrokes' ? chars : typeable.slice(0, HYBRID_PREFIX_CHARS);
   const typingWindowMs = Math.max(120, budgetMs - 900);
   const perCharMs = Math.max(
     12,
@@ -137,6 +150,8 @@ interface WebchatRedirection {
   unread_count?: number;
   is_blocked?: boolean;
   msg_limited?: boolean;
+  /** The chat does not exist until its first message, so Shopee's app never requests a history for it. */
+  faking?: boolean;
 }
 
 export type ChatTarget =
@@ -569,7 +584,7 @@ export type ChatSendBlockReason = 'unread_seller_reply' | 'duplicate_message';
 /**
  * Guard `chat_seller(..., dryRun: false)` against sending disconnected or duplicate messages:
  * - Blocks if the buyer already sent the exact same normalized message recently (unless `force: true`).
- * - Blocks if the seller has unread human messages waiting to be read first (unless `force: true`).
+ * - Blocks if the chat has unread messages, or an unknown number of them (unless `force: true`).
  */
 export function evaluateChatSendGuard(opts: {
   message: string;
@@ -600,20 +615,93 @@ export function evaluateChatSendGuard(opts: {
     }
   }
 
-  if ((opts.unreadCount ?? 0) > 0) {
-    const hasHumanSellerMsg = recent.some(
-      (m) => isSellerMessage(m, opts.shopId, opts.sellerUserId) && !isAutoReplyMessage(m),
-    );
-    if (hasHumanSellerMsg || recent.length > 0) {
-      return {
-        allowed: false,
-        reason: 'unread_seller_reply',
-        detail: `Seller has ${opts.unreadCount} unread message(s) in this chat — review them first so your reply connects naturally.`,
-      };
-    }
+  if (opts.unreadCount === undefined || opts.unreadCount > 0) {
+    return {
+      allowed: false,
+      reason: 'unread_seller_reply',
+      detail:
+        opts.unreadCount === undefined
+          ? 'Shopee did not say whether this chat has unread messages — review it first.'
+          : `Seller has ${opts.unreadCount} unread message(s) in this chat — review them first so your reply connects naturally.`,
+    };
   }
 
   return { allowed: true };
+}
+
+/** The seller chat on screen, once Shopee has confirmed whose it is and its history has loaded. */
+export interface OpenChat {
+  sellerName: string | undefined;
+  sellerUserId: number | undefined;
+  messages: WebchatMessage[];
+  /** Undefined when Shopee reported no count. */
+  unreadCount: number | undefined;
+}
+
+type ChatEvidence = Pick<WebchatCaptureState, 'redirection' | 'messagesByConv' | 'conversations'>;
+
+/** The open conversation's history, or undefined while it has not loaded. */
+function openHistory({ redirection, messagesByConv }: ChatEvidence): WebchatMessage[] | undefined {
+  if (!redirection?.id) return undefined;
+  return messagesByConv.get(redirection.id) ?? (redirection.faking ? [] : undefined);
+}
+
+/**
+ * Read the open chat out of Shopee's own responses. Throws when they do not
+ * show that it belongs to `shopId`, or when its history is missing: a message
+ * must not reach another shop, and an unloaded history is not an empty one.
+ */
+export function confirmOpenChat(state: ChatEvidence, shopId: string): OpenChat {
+  const { redirection } = state;
+  if (!redirection?.id || String(redirection.to_shop_id) !== shopId) {
+    throw new ToolError(
+      `Shopee did not confirm that the open chat belongs to shop \`${shopId}\`, so nothing was read or sent. Retry in a moment.`,
+    );
+  }
+  const messages = openHistory(state);
+  if (!messages) {
+    throw new ToolError('The chat history did not load, so nothing was sent. Retry in a moment.');
+  }
+  // Opening a chat marks it read, so whichever count was taken first is the larger one.
+  const counts = [
+    redirection.unread_count,
+    state.conversations?.find((c) => c.id === redirection.id)?.unread_count,
+  ].filter((n) => n !== undefined);
+  return {
+    sellerName: redirection.to_name,
+    sellerUserId: redirection.to_id,
+    messages,
+    unreadCount: counts.length > 0 ? Math.max(...counts) : undefined,
+  };
+}
+
+/** Conversations with exactly this seller name (or shop ID), else those whose name contains it. */
+export function findConversations(
+  conversations: WebchatConversation[],
+  shopName: string,
+): WebchatConversation[] {
+  const needle = shopName.trim().toLowerCase();
+  const nameOf = (c: WebchatConversation): string => (c.to_name ?? '').trim().toLowerCase();
+  const exact = conversations.filter(
+    (c) => nameOf(c) === needle || String(c.to_shop_id ?? '') === needle,
+  );
+  return exact.length > 0 ? exact : conversations.filter((c) => nameOf(c).includes(needle));
+}
+
+export type SendVerdict =
+  { outcome: 'sent' } | { outcome: 'unconfirmed' } | { outcome: 'refused'; reason: string };
+
+/**
+ * What Shopee's answer to a send proves. A delivered message comes back as the
+ * saved message, with its ID. A refusal is a 4xx, or a 200 whose body is an error.
+ */
+export function sendVerdict(status: number, body: unknown): SendVerdict {
+  const { id, error, error_code, message } = (body ?? {}) as Record<string, unknown>;
+  const failure = error || error_code;
+  if (failure || (status >= 400 && status < 500)) {
+    return { outcome: 'refused', reason: String(failure || message || `HTTP ${status}`) };
+  }
+  return { outcome: status >= 200 && status < 300 && id ? 'sent' : 'unconfirmed' };
 }
 
 // ─── Top-level browser DOM functions (no nested named functions for tsx safety) ─
@@ -644,24 +732,15 @@ function isChatComposerReady(): boolean {
   return rect.width > 40 && rect.height > 15;
 }
 
-/** Whether the active conversation pane has finished loading past the "Memuat ..." spinner. */
-function isChatHistoryPaneSettled(): boolean {
-  const root = document.getElementById('shopee-mini-chat-embedded');
-  const mc = document.getElementById('messagesContainer');
-  if (!root || !mc) return false;
-  return !/Memuat\s*\.\.\.|Loading\s*\.\.\./i.test(mc.textContent ?? '');
-}
-
-/** Click a conversation entry in the mini-chat sidebar matching `targetName` (case-insensitive). */
+/** Click the mini-chat sidebar entry named exactly `targetName`. Only the rows on screen exist in the page. */
 function clickConversationRowInDom(targetName: string): boolean {
   const root = document.getElementById('shopee-mini-chat-embedded');
   if (!root) return false;
-  const needle = targetName.trim().toLowerCase();
+  const needle = targetName.trim();
   const nodes = Array.from(root.querySelectorAll('div, span'));
   for (const el of nodes) {
     if (el.children.length > 0) continue;
-    const txt = (el.textContent ?? '').trim().toLowerCase();
-    if (txt === needle || (needle.length >= 3 && txt.includes(needle))) {
+    if ((el.textContent ?? '').trim() === needle) {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
         (el as HTMLElement).click();
@@ -670,26 +749,6 @@ function clickConversationRowInDom(targetName: string): boolean {
     }
   }
   return false;
-}
-
-/** Fallback DOM reader if conversations were already cached in memory without refiring XHR. */
-function scrapeDomConversationNames(maxItems: number): string[] {
-  const root = document.getElementById('shopee-mini-chat-embedded');
-  if (!root) return [];
-  const names: string[] = [];
-  const imgs = Array.from(root.querySelectorAll('img'));
-  for (const img of imgs) {
-    if (names.length >= maxItems) break;
-    let row = img.parentElement;
-    for (let d = 0; d < 4 && row && row !== root; d++) {
-      const r = row.getBoundingClientRect();
-      if (r.width >= 150 && r.height >= 40 && r.height <= 100) break;
-      row = row.parentElement;
-    }
-    const text = (row?.textContent ?? '').trim().replace(/\s+/g, ' ');
-    if (text && !names.includes(text)) names.push(text);
-  }
-  return names;
 }
 
 /** Set `#shopee-mini-chat-embedded textarea` via React's native value setter (for instant paste/clear). */
@@ -761,7 +820,6 @@ interface WebchatCaptureState {
   unreadTotal: number | undefined;
   redirection: WebchatRedirection | null;
   messagesByConv: Map<string, WebchatMessage[]>;
-  latestMessages: WebchatMessage[] | null;
   productsById: Map<number, WebchatProductInfo>;
 }
 
@@ -776,7 +834,6 @@ function attachWebchatCollector(page: Page): {
     unreadTotal: undefined,
     redirection: null,
     messagesByConv: new Map(),
-    latestMessages: null,
     productsById: new Map(),
   };
   const pending: Promise<void>[] = [];
@@ -855,9 +912,7 @@ function attachWebchatCollector(page: Page): {
             .json()
             .then((j: unknown) => {
               if (Array.isArray(j)) {
-                const list = j as WebchatMessage[];
-                state.messagesByConv.set(convId, list);
-                state.latestMessages = list;
+                state.messagesByConv.set(convId, j as WebchatMessage[]);
               }
             })
             .catch(() => {}),
@@ -876,11 +931,12 @@ function attachWebchatCollector(page: Page): {
   };
 }
 
-/** Click the page's "Chat Sekarang" / "Chat" button and wait for composer + history to settle. */
+/** Click the page's "Chat Sekarang" / "Chat" button and wait until `shopId`'s chat and its history are open. */
 async function openSellerChatOnPage(
   page: Page,
-  collector: { state: WebchatCaptureState },
-): Promise<void> {
+  { state }: { state: WebchatCaptureState },
+  shopId: string,
+): Promise<OpenChat> {
   if (!(await waitForButton(page, CHAT_BUTTON_PATTERN, 15000))) {
     throw new ToolError('Could not find the seller Chat button on this Shopee page.');
   }
@@ -906,15 +962,10 @@ async function openSellerChatOnPage(
     );
   }
 
-  // Wait for redirection + existing message history so context is always available!
-  await pollUntil(
-    async () =>
-      collector.state.redirection !== null &&
-      (collector.state.latestMessages !== null || (await page.evaluate(isChatHistoryPaneSettled))),
-    { timeoutMs: 10000, intervalMs: 350 },
-  );
+  await pollUntil(() => openHistory(state) !== undefined, { timeoutMs: 20000, intervalMs: 350 });
   // Brief settle for `/mini/products/<id>` metadata lookup if any product cards are in thread.
   await page.waitForTimeout(500);
+  return confirmOpenChat(state, shopId);
 }
 
 function assertAccountToolsAllowed(): void {
@@ -940,7 +991,8 @@ export function registerChatTools(server: McpServer): void {
           'Modes: (1) No target args -> lists recent conversations (set `unreadOnly: true` to filter unread, or ' +
           '`includeMessages: true` to expand full message threads of the top conversations in one go). ' +
           '(2) Pass `shopId`, `shopName`, `productUrl`, or `url` -> opens that seller conversation and returns the ' +
-          'chronological message history, decoded product/variant cards, and a context summary.',
+          'chronological message history, decoded product/variant cards, and a context summary. ' +
+          'Reading messages marks that chat as read, and opening a shop you never messaged starts an empty chat, as in the Shopee app.',
         inputSchema: {
           shopId: numericId('Numeric shop ID to read messages from a specific seller').optional(),
           shopName: z
@@ -975,22 +1027,18 @@ export function registerChatTools(server: McpServer): void {
             ),
           limit: limitArg(20, 10, 'conversations or messages to return'),
         },
-        annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: true,
+        },
       },
       async ({ shopId, shopName, url, productUrl, unreadOnly, includeMessages, limit }) => {
         assertAccountToolsAllowed();
 
         const rawUrl = productUrl ?? url;
-        const urlTarget =
-          !shopId && rawUrl
-            ? (() => {
-                try {
-                  return resolveChatTarget({ url: rawUrl });
-                } catch {
-                  return null;
-                }
-              })()
-            : null;
+        const urlTarget = !shopId && rawUrl ? resolveChatTarget({ url: rawUrl }) : null;
         const resolvedShopId = shopId ?? urlTarget?.shopId;
         const targetItemId =
           urlTarget?.kind === 'product'
@@ -1020,30 +1068,17 @@ export function registerChatTools(server: McpServer): void {
                   shopResp.data?.account?.username ||
                   `Shop ${resolvedShopId}`;
 
-                await openSellerChatOnPage(page, collector);
-
-                const convId = collector.state.redirection?.id;
-                const msgs =
-                  (convId ? collector.state.messagesByConv.get(convId) : undefined) ??
-                  collector.state.latestMessages ??
-                  [];
-                const label = collector.state.redirection?.to_name || resolvedName;
-                const convMeta = (collector.state.conversations ?? []).find(
-                  (c) => String(c.to_shop_id) === String(resolvedShopId) || c.id === convId,
-                );
-                const unread =
-                  convMeta?.unread_count ?? collector.state.redirection?.unread_count ?? 0;
-
+                const chat = await openSellerChatOnPage(page, collector, resolvedShopId);
                 return formatMessageThread(
-                  label,
+                  chat.sellerName || resolvedName,
                   resolvedShopId,
-                  msgs,
+                  chat.messages,
                   limit,
-                  collector.state.redirection?.to_id,
+                  chat.sellerUserId,
                   {
                     products: collector.state.productsById,
                     targetItemId,
-                    unreadCount: unread,
+                    unreadCount: chat.unreadCount,
                   },
                 );
               } finally {
@@ -1086,6 +1121,9 @@ export function registerChatTools(server: McpServer): void {
                   intervalMs: 500,
                 });
               }
+              if (!loaded) {
+                throw new ToolError('Your Shopee chat list did not load. Retry in a moment.');
+              }
               await page.waitForTimeout(1000);
 
               const allMerged = mergeConversations(
@@ -1101,22 +1139,24 @@ export function registerChatTools(server: McpServer): void {
                 conv: WebchatConversation,
                 msgLimit = limit,
               ): Promise<string> => {
-                collector.state.latestMessages = null;
                 const targetLabel = conv.to_name ?? `Shop ${conv.to_shop_id ?? conv.id}`;
                 const clicked = await page.evaluate(clickConversationRowInDom, targetLabel);
                 if (clicked) {
-                  await pollUntil(
-                    () =>
-                      collector.state.messagesByConv.has(conv.id) ||
-                      collector.state.latestMessages !== null,
-                    { timeoutMs: 8000, intervalMs: 350 },
-                  );
+                  await pollUntil(() => collector.state.messagesByConv.has(conv.id), {
+                    timeoutMs: 8000,
+                    intervalMs: 350,
+                  });
                   await page.waitForTimeout(450);
                 }
-                const msgs =
-                  collector.state.messagesByConv.get(conv.id) ??
-                  collector.state.latestMessages ??
-                  [];
+                const msgs = collector.state.messagesByConv.get(conv.id);
+                if (!msgs) {
+                  throw new ToolError(
+                    `The messages with ${targetLabel} did not load. ` +
+                      (conv.to_shop_id
+                        ? `Call \`read_chats\` with \`shopId: "${conv.to_shop_id}"\` to open that chat directly.`
+                        : 'Retry in a moment.'),
+                  );
+                }
                 return formatMessageThread(
                   targetLabel,
                   conv.to_shop_id,
@@ -1131,13 +1171,8 @@ export function registerChatTools(server: McpServer): void {
               };
 
               if (shopName) {
-                const needle = shopName.toLowerCase();
-                const matched = allMerged.find(
-                  (c) =>
-                    (c.to_name ?? '').toLowerCase().includes(needle) ||
-                    String(c.to_shop_id ?? '') === needle,
-                );
-                if (!matched) {
+                const matches = findConversations(allMerged, shopName);
+                if (matches.length === 0) {
                   return (
                     `ℹ️ No recent conversation matching "${shopName}".\n\n` +
                     formatConversationList(filtered, {
@@ -1146,7 +1181,13 @@ export function registerChatTools(server: McpServer): void {
                     })
                   );
                 }
-                return await openSidebarThread(matched);
+                if (matches.length > 1) {
+                  return formatConversationList(matches, {
+                    limit,
+                    filterNote: `several match "${shopName}", so pass \`shopId\` to open one`,
+                  });
+                }
+                return await openSidebarThread(matches[0]);
               }
 
               if (includeMessages && filtered.length > 0) {
@@ -1155,20 +1196,15 @@ export function registerChatTools(server: McpServer): void {
                   `💬 **Shopee Chat Threads** (expanded ${batchCount} of ${filtered.length}${unreadOnly ? ' unread' : ''} conversation${filtered.length === 1 ? '' : 's'})`,
                 ];
                 for (let i = 0; i < batchCount; i++) {
-                  sections.push('---', await openSidebarThread(filtered[i], Math.max(limit, 10)));
+                  const thread = await openSidebarThread(filtered[i], Math.max(limit, 10)).catch(
+                    (e: unknown) => {
+                      if (e instanceof ToolError) return `⚠️ ${e.message}`;
+                      throw e;
+                    },
+                  );
+                  sections.push('---', thread);
                 }
                 return sections.join('\n\n');
-              }
-
-              if (allMerged.length === 0) {
-                const domRows = await page.evaluate(scrapeDomConversationNames, limit);
-                if (domRows.length > 0) {
-                  return [
-                    `💬 **Shopee Chats** (${domRows.length} visible in drawer)`,
-                    '',
-                    ...domRows.map((r, i) => `${i + 1}. ${truncate(r, 140)}`),
-                  ].join('\n');
-                }
               }
 
               return formatConversationList(filtered, {
@@ -1195,7 +1231,7 @@ export function registerChatTools(server: McpServer): void {
           'reads the existing conversation history (including product/variant cards and seller replies), and types `message` ' +
           'into the chat input box (<= ~2s human typing + paste). ' +
           'Safe & context-aware by default: `dryRun` defaults to `true` (previews existing chat history + verifies draft without sending). ' +
-          'Even when `dryRun: false`, it automatically holds before sending if there are unread seller messages or a duplicate question ' +
+          'Even when `dryRun: false`, it sends only once the chat history has loaded, and holds if there are unread seller messages or a duplicate question ' +
           'so you never ask disconnected or repetitive questions (pass `force: true` once you have incorporated the latest context).',
         inputSchema: {
           shopId: numericId('Numeric shop ID (from search_products or get_shop_info)').optional(),
@@ -1242,8 +1278,10 @@ export function registerChatTools(server: McpServer): void {
           openWorldHint: true,
         },
       },
-      async ({ message, dryRun, force, ...targetArgs }) => {
+      async ({ message: rawMessage, dryRun, force, ...targetArgs }, { signal }) => {
         assertAccountToolsAllowed();
+        // The browser stores line breaks as \n, and the draft is compared with what it stored.
+        const message = rawMessage.replace(/\r\n?/g, '\n');
         const target = resolveChatTarget(targetArgs);
         const stateApi = target.kind === 'product' ? 'pdp/get_pc' : 'shop/get_shop_base_v2';
 
@@ -1271,7 +1309,7 @@ export function registerChatTools(server: McpServer): void {
                 sellerName = shop.data?.name || shop.data?.account?.username || sellerName;
               }
 
-              await openSellerChatOnPage(page, collector);
+              const chat = await openSellerChatOnPage(page, collector, target.shopId);
 
               if (collector.state.redirection?.is_blocked) {
                 throw new ToolError(
@@ -1284,28 +1322,18 @@ export function registerChatTools(server: McpServer): void {
                 );
               }
 
-              const activeSeller = collector.state.redirection?.to_name || sellerName;
-              const convId = collector.state.redirection?.id;
-              const priorMessages =
-                (convId ? collector.state.messagesByConv.get(convId) : undefined) ??
-                collector.state.latestMessages ??
-                [];
-              const convMeta = (collector.state.conversations ?? []).find(
-                (c) => String(c.to_shop_id) === target.shopId || c.id === convId,
-              );
-              const unreadBefore =
-                convMeta?.unread_count ?? collector.state.redirection?.unread_count ?? 0;
+              const activeSeller = chat.sellerName || sellerName;
 
               const contextBlock = formatMessageThread(
                 activeSeller,
                 target.shopId,
-                priorMessages,
+                chat.messages,
                 8,
-                collector.state.redirection?.to_id,
+                chat.sellerUserId,
                 {
                   products: collector.state.productsById,
                   targetItemId: target.kind === 'product' ? target.itemId : undefined,
-                  unreadCount: unreadBefore,
+                  unreadCount: chat.unreadCount,
                 },
               );
 
@@ -1313,10 +1341,10 @@ export function registerChatTools(server: McpServer): void {
               if (!dryRun) {
                 const guard = evaluateChatSendGuard({
                   message,
-                  unreadCount: unreadBefore,
-                  messages: priorMessages,
+                  unreadCount: chat.unreadCount,
+                  messages: chat.messages,
                   shopId: target.shopId,
-                  sellerUserId: collector.state.redirection?.to_id,
+                  sellerUserId: chat.sellerUserId,
                   force,
                 });
                 if (!guard.allowed) {
@@ -1370,10 +1398,10 @@ export function registerChatTools(server: McpServer): void {
                 await page.evaluate(setChatTextareaReactValue, '');
                 const guardPreview = evaluateChatSendGuard({
                   message,
-                  unreadCount: unreadBefore,
-                  messages: priorMessages,
+                  unreadCount: chat.unreadCount,
+                  messages: chat.messages,
                   shopId: target.shopId,
-                  sellerUserId: collector.state.redirection?.to_id,
+                  sellerUserId: chat.sellerUserId,
                   force: false,
                 });
                 const guardLine = guardPreview.allowed
@@ -1397,13 +1425,14 @@ export function registerChatTools(server: McpServer): void {
                 ].join('\n');
               }
 
-              const sendResponsePromise = page
+              if (signal.aborted) throw new ToolError('The call was cancelled. Nothing was sent.');
+              const sendResponse = page
                 .waitForResponse(
                   (r: Response) =>
                     r.url().includes('webchat/api/') &&
                     r.request().method() === 'POST' &&
                     /\/messages(\?|$)|\/send/i.test(r.url()),
-                  { timeout: 12000 },
+                  { timeout: 15000 },
                 )
                 .catch(() => null);
 
@@ -1413,20 +1442,21 @@ export function registerChatTools(server: McpServer): void {
                 );
               }
 
-              const sendResp = await sendResponsePromise;
-              const cleared = await pollUntil(
-                async () => (await page.evaluate(inspectChatComposerState)).value.trim() === '',
-                { timeoutMs: 8000, intervalMs: 300 },
-              );
-
-              if (sendResp && (sendResp.status() < 200 || sendResp.status() >= 300)) {
+              const response = await sendResponse;
+              const body: unknown = await response?.json().catch(() => null);
+              const verdict = sendVerdict(response?.status() ?? 0, body);
+              if (verdict.outcome === 'refused') {
+                if ((body as { error?: unknown } | null)?.error === ANTIBOT_ERROR) {
+                  await checkShopeeJson(body, 'webchat messages');
+                }
                 throw new ToolError(
-                  `Shopee WebChat rejected the message (HTTP ${sendResp.status()}).`,
+                  `Shopee refused the message (${verdict.reason}). It was not sent.`,
                 );
               }
-              if (!sendResp && !cleared) {
+              if (verdict.outcome === 'unconfirmed') {
                 throw new ToolError(
-                  'Clicked Send, but Shopee did not confirm message delivery (input did not clear).',
+                  'Shopee did not confirm the message, so it may or may not have been sent. ' +
+                    'Check the chat with `read_chats` before you try again.',
                 );
               }
 
