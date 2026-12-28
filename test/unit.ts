@@ -2724,6 +2724,19 @@ test('resolveChatTarget: resolves explicit IDs, productUrl/url slugs, and shop-o
   });
   assert.throws(() => resolveChatTarget({}), ToolError);
   assert.throws(() => resolveChatTarget({ itemId: '18724141229' }), ToolError);
+  for (const url of [
+    'https://shopee.sg/shop/18498727',
+    'shopee.com.my/product/1/2',
+    'https://example.com/shop/1',
+    'https://notshopee.co.id/shop/1',
+  ]) {
+    assert.throws(() => resolveChatTarget({ url }), /That link is for/, url);
+  }
+  assert.equal(resolveChatTarget({ url: 'https://www.shopee.co.id/shop/7' }).shopId, '7');
+  assert.throws(
+    () => resolveChatTarget({ shopId: '1', url: 'https://shopee.co.id/shop/7' }),
+    /link says 7/,
+  );
 });
 
 test('summarizeMessageContent: formats text, media, product, order, and voucher messages', () => {
@@ -2913,7 +2926,8 @@ test('confirmOpenChat: takes the larger unread count, and keeps an unknown one u
   );
   const silent = { id: 'c1', to_shop_id: 1 };
   assert.equal(
-    confirmOpenChat({ redirection: silent, messagesByConv, conversations: null }, '1').unreadCount,
+    confirmOpenChat({ redirection: silent, messagesByConv, conversations: listed }, '1')
+      .unreadCount,
     undefined,
   );
 });
@@ -2933,6 +2947,10 @@ test('sendVerdict: only the saved message, with its ID, counts as sent', () => {
     outcome: 'refused',
     reason: 'message_blocked',
   });
+  for (const message_option of [16, 66496]) {
+    assert.equal(sendVerdict(200, { id: 'm9', message_option }).outcome, 'refused');
+  }
+  assert.deepEqual(sendVerdict(200, { id: 'm9', message_option: 64 }), { outcome: 'sent' });
   assert.deepEqual(sendVerdict(403, { message: 'from_user_is_frozen' }), {
     outcome: 'refused',
     reason: 'from_user_is_frozen',
@@ -3068,6 +3086,13 @@ test('evaluateChatSendGuard: blocks duplicate question and unread seller replies
     force: true,
   });
   assert.equal(forced.allowed, true);
+});
+
+test('evaluateChatSendGuard: a message without letters or digits can still be a duplicate', () => {
+  const sent = { id: '1', from_shop_id: 99, type: 'text', content: { text: '👍' } };
+  const guard = { messages: [sent], unreadCount: 0, shopId: '1' };
+  assert.equal(evaluateChatSendGuard({ ...guard, message: '👍' }).reason, 'duplicate_message');
+  assert.equal(evaluateChatSendGuard({ ...guard, message: '???' }).allowed, true);
 });
 
 test('evaluateChatSendGuard: holds when the unread count is unknown or no message explains it', () => {

@@ -18,7 +18,7 @@ import { BASE_URL, CURRENCY, clickButton, pollUntil, waitForButton } from '../br
 import type { PdpResponse, ShopBaseResponse } from '../api/types.js';
 import { ToolError } from '../utils/errors.js';
 import { formatPrice, truncate } from '../utils/format.js';
-import { limitArg, numericId, parseProductUrl, tool } from './shared.js';
+import { type ProductIds, limitArg, numericId, parseProductUrl, tool } from './shared.js';
 
 /** Matches the Chat trigger button on both product pages ("Chat Sekarang") and shop pages ("Chat"). */
 const CHAT_BUTTON_PATTERN = '^(chat sekarang|chat now|chat|chat penjual|聊聊)$';
@@ -32,6 +32,12 @@ export const MAX_CHAT_TYPING_MS = 2000;
  */
 export const FULL_KEYSTROKE_CHAR_LIMIT = 6;
 const HYBRID_PREFIX_CHARS = 5;
+
+/** How long a chat that does not exist yet gets to show a history before it counts as empty. */
+const NEW_CHAT_HISTORY_MS = 6000;
+
+/** Shopee's chat app sends a message with a POST here. */
+const SEND_REQUEST = /\/webchat\/api\/[^?]*\/messages(\?|$)/;
 
 export interface FastTypingPlan {
   mode: 'keystrokes' | 'hybrid_paste';
@@ -150,7 +156,7 @@ interface WebchatRedirection {
   unread_count?: number;
   is_blocked?: boolean;
   msg_limited?: boolean;
-  /** The chat does not exist until its first message, so Shopee's app never requests a history for it. */
+  /** The chat does not exist until its first message, so its history can load late or never. */
   faking?: boolean;
 }
 
@@ -168,42 +174,34 @@ export function resolveChatTarget(args: {
   url?: string;
   productUrl?: string;
 }): ChatTarget {
-  if (args.shopId && args.itemId) {
-    return {
-      kind: 'product',
-      shopId: args.shopId,
-      itemId: args.itemId,
-      pagePath: `/product/${args.shopId}/${args.itemId}`,
-    };
+  const rawUrl = args.productUrl ?? args.url ?? '';
+  // The same ID is another shop on another country's Shopee.
+  const site = new URL(BASE_URL).host;
+  const host = /^\s*(?:https?:\/\/)?([\w-]+(?:\.[\w-]+)+)/i.exec(rawUrl)?.[1].toLowerCase();
+  if (host && host !== site && !host.endsWith(`.${site}`)) {
+    throw new ToolError(`That link is for ${host}, but this server uses ${site}.`);
   }
-
-  const rawUrl = args.productUrl ?? args.url;
-  if (rawUrl) {
-    const prod = parseProductUrl(rawUrl);
-    if (prod) {
-      const shopId = args.shopId ?? prod.shopId;
-      const itemId = args.itemId ?? prod.itemId;
-      return {
-        kind: 'product',
-        shopId,
-        itemId,
-        pagePath: `/product/${shopId}/${itemId}`,
-      };
-    }
-    const shopMatch = /\/shop\/(\d+)/.exec(rawUrl);
-    if (shopMatch) {
-      const shopId = args.shopId ?? shopMatch[1];
-      return { kind: 'shop', shopId, pagePath: `/shop/${shopId}` };
+  const linked: Partial<ProductIds> = parseProductUrl(rawUrl) ?? {
+    shopId: /\/shop\/(\d+)/.exec(rawUrl)?.[1],
+  };
+  for (const key of ['shopId', 'itemId'] as const) {
+    if (args[key] && linked[key] && args[key] !== linked[key]) {
+      throw new ToolError(
+        `\`${key}\` is ${args[key]}, but the link says ${linked[key]}. Pass one.`,
+      );
     }
   }
 
-  if (args.shopId && !args.itemId) {
-    return { kind: 'shop', shopId: args.shopId, pagePath: `/shop/${args.shopId}` };
+  const shopId = args.shopId ?? linked.shopId;
+  const itemId = args.itemId ?? linked.itemId;
+  if (!shopId) {
+    throw new ToolError(
+      'Please provide `shopId` (with optional `itemId`), or a Shopee `productUrl` / `url`.',
+    );
   }
-
-  throw new ToolError(
-    'Please provide `shopId` (with optional `itemId`), or a Shopee `productUrl` / `url`.',
-  );
+  return itemId
+    ? { kind: 'product', shopId, itemId, pagePath: `/product/${shopId}/${itemId}` }
+    : { kind: 'shop', shopId, pagePath: `/shop/${shopId}` };
 }
 
 /** Whether Shopee tagged a message as an automated greeting / FAQ bot reply rather than a human seller. */
@@ -573,10 +571,11 @@ export function formatMessageThread(
 }
 
 function normalizeForDuplicateCheck(text: string): string {
-  return text
+  const words = text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
+  return words || text.trim();
 }
 
 export type ChatSendBlockReason = 'unread_seller_reply' | 'duplicate_message';
@@ -640,12 +639,6 @@ export interface OpenChat {
 
 type ChatEvidence = Pick<WebchatCaptureState, 'redirection' | 'messagesByConv' | 'conversations'>;
 
-/** The open conversation's history, or undefined while it has not loaded. */
-function openHistory({ redirection, messagesByConv }: ChatEvidence): WebchatMessage[] | undefined {
-  if (!redirection?.id) return undefined;
-  return messagesByConv.get(redirection.id) ?? (redirection.faking ? [] : undefined);
-}
-
 /**
  * Read the open chat out of Shopee's own responses. Throws when they do not
  * show that it belongs to `shopId`, or when its history is missing: a message
@@ -658,20 +651,21 @@ export function confirmOpenChat(state: ChatEvidence, shopId: string): OpenChat {
       `Shopee did not confirm that the open chat belongs to shop \`${shopId}\`, so nothing was read or sent. Retry in a moment.`,
     );
   }
-  const messages = openHistory(state);
+  const messages =
+    state.messagesByConv.get(redirection.id) ?? (redirection.faking ? [] : undefined);
   if (!messages) {
     throw new ToolError('The chat history did not load, so nothing was sent. Retry in a moment.');
   }
-  // Opening a chat marks it read, so whichever count was taken first is the larger one.
-  const counts = [
-    redirection.unread_count,
-    state.conversations?.find((c) => c.id === redirection.id)?.unread_count,
-  ].filter((n) => n !== undefined);
+  const listed = state.conversations?.find((c) => c.id === redirection.id)?.unread_count ?? 0;
   return {
     sellerName: redirection.to_name,
     sellerUserId: redirection.to_id,
     messages,
-    unreadCount: counts.length > 0 ? Math.max(...counts) : undefined,
+    // Opening the chat marks it read, so a 0 in the list, which loads later, proves nothing.
+    unreadCount:
+      typeof redirection.unread_count === 'number'
+        ? Math.max(redirection.unread_count, listed)
+        : undefined,
   };
 }
 
@@ -688,6 +682,9 @@ export function findConversations(
   return exact.length > 0 ? exact : conversations.filter((c) => nameOf(c).includes(needle));
 }
 
+/** `message_option` flags on a message Shopee saved but did not deliver: filtered words, and its cancel-order warning. */
+const NOT_DELIVERED_OPTIONS = [16, 66496];
+
 export type SendVerdict =
   { outcome: 'sent' } | { outcome: 'unconfirmed' } | { outcome: 'refused'; reason: string };
 
@@ -696,7 +693,14 @@ export type SendVerdict =
  * saved message, with its ID. A refusal is a 4xx, or a 200 whose body is an error.
  */
 export function sendVerdict(status: number, body: unknown): SendVerdict {
-  const { id, error, error_code, message } = (body ?? {}) as Record<string, unknown>;
+  const { id, error, error_code, message, message_option } = (body ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const option = Number(message_option ?? 0);
+  if (NOT_DELIVERED_OPTIONS.some((flag) => (option & flag) === flag)) {
+    return { outcome: 'refused', reason: "blocked by Shopee's message filter" };
+  }
   const failure = error || error_code;
   if (failure || (status >= 400 && status < 500)) {
     return { outcome: 'refused', reason: String(failure || message || `HTTP ${status}`) };
@@ -730,6 +734,14 @@ function isChatComposerReady(): boolean {
   if (!ta || ta.disabled) return false;
   const rect = ta.getBoundingClientRect();
   return rect.width > 40 && rect.height > 15;
+}
+
+/** Whether the sidebar shows any of `names` yet. On a slow page its rows appear seconds after the list's response. */
+function isConversationListDrawn(names: string[]): boolean {
+  const root = document.getElementById('shopee-mini-chat-embedded');
+  return Array.from(root?.querySelectorAll('div, span') ?? []).some(
+    (el) => el.children.length === 0 && names.includes((el.textContent ?? '').trim()),
+  );
 }
 
 /** Click the mini-chat sidebar entry named exactly `targetName`. Only the rows on screen exist in the page. */
@@ -887,7 +899,10 @@ function attachWebchatCollector(page: Page): {
         r
           .json()
           .then((j: unknown) => {
-            if (j && typeof j === 'object') state.redirection = j as WebchatRedirection;
+            if (!j || typeof j !== 'object') return;
+            state.redirection = j as WebchatRedirection;
+            const { to_shop_id, unread_count } = state.redirection;
+            if (unread_count) unshownReplies.set(String(to_shop_id), unread_count);
           })
           .catch(() => {}),
       );
@@ -912,7 +927,12 @@ function attachWebchatCollector(page: Page): {
             .json()
             .then((j: unknown) => {
               if (Array.isArray(j)) {
-                state.messagesByConv.set(convId, j as WebchatMessage[]);
+                // Older pages of the same chat arrive as separate responses.
+                const known = state.messagesByConv.get(convId) ?? [];
+                const added = (j as WebchatMessage[]).filter(
+                  (m) => !known.some((k) => k.id === m.id),
+                );
+                state.messagesByConv.set(convId, [...known, ...added]);
               }
             })
             .catch(() => {}),
@@ -930,6 +950,13 @@ function attachWebchatCollector(page: Page): {
     },
   };
 }
+
+/**
+ * Unread counts, by shop ID, of chats whose messages no reply has shown yet.
+ * Opening a chat marks it read on Shopee, so without this a retry after a
+ * failed or cancelled call would find nothing unread and send.
+ */
+const unshownReplies = new Map<string, number>();
 
 /** Click the page's "Chat Sekarang" / "Chat" button and wait until `shopId`'s chat and its history are open. */
 async function openSellerChatOnPage(
@@ -962,10 +989,17 @@ async function openSellerChatOnPage(
     );
   }
 
-  await pollUntil(() => openHistory(state) !== undefined, { timeoutMs: 20000, intervalMs: 350 });
+  const opened = Date.now();
+  await pollUntil(
+    () =>
+      state.messagesByConv.has(state.redirection?.id ?? '') ||
+      (state.redirection?.faking === true && Date.now() - opened > NEW_CHAT_HISTORY_MS),
+    { timeoutMs: 20000, intervalMs: 350 },
+  );
   // Brief settle for `/mini/products/<id>` metadata lookup if any product cards are in thread.
   await page.waitForTimeout(500);
-  return confirmOpenChat(state, shopId);
+  const chat = confirmOpenChat(state, shopId);
+  return { ...chat, unreadCount: unshownReplies.get(shopId) ?? chat.unreadCount };
 }
 
 function assertAccountToolsAllowed(): void {
@@ -1034,22 +1068,20 @@ export function registerChatTools(server: McpServer): void {
           openWorldHint: true,
         },
       },
-      async ({ shopId, shopName, url, productUrl, unreadOnly, includeMessages, limit }) => {
+      async (
+        { shopId, shopName, url, productUrl, unreadOnly, includeMessages, limit },
+        { signal },
+      ) => {
         assertAccountToolsAllowed();
 
         const rawUrl = productUrl ?? url;
-        const urlTarget = !shopId && rawUrl ? resolveChatTarget({ url: rawUrl }) : null;
-        const resolvedShopId = shopId ?? urlTarget?.shopId;
-        const targetItemId =
-          urlTarget?.kind === 'product'
-            ? urlTarget.itemId
-            : rawUrl
-              ? parseProductUrl(rawUrl)?.itemId
-              : undefined;
+        const target = shopId || rawUrl ? resolveChatTarget({ shopId, url: rawUrl }) : undefined;
+        const resolvedShopId = target?.shopId;
+        const targetItemId = target?.kind === 'product' ? target.itemId : undefined;
 
         // Mode 1: Direct shop/product chat lookup via /shop/<shopId> -> click "Chat"
         if (resolvedShopId) {
-          return shopeeCaptureAll(shopeeUrl(`/shop/${resolvedShopId}`), {
+          const thread = await shopeeCaptureAll(shopeeUrl(`/shop/${resolvedShopId}`), {
             apiMatches: ['shop/get_shop_base_v2'],
             interact: async (page, got) => {
               setLoggedIn(true);
@@ -1086,6 +1118,8 @@ export function registerChatTools(server: McpServer): void {
               }
             },
           });
+          if (!signal.aborted) unshownReplies.delete(resolvedShopId);
+          return thread;
         }
 
         // Mode 2: Open floating mini-chat drawer on Shopee home page
@@ -1140,10 +1174,17 @@ export function registerChatTools(server: McpServer): void {
                 msgLimit = limit,
               ): Promise<string> => {
                 const targetLabel = conv.to_name ?? `Shop ${conv.to_shop_id ?? conv.id}`;
+                const shopKey = String(conv.to_shop_id);
+                if (conv.unread_count) unshownReplies.set(shopKey, conv.unread_count);
+                const names = allMerged.map((c) => (c.to_name ?? '').trim()).filter(Boolean);
+                await pollUntil(() => page.evaluate(isConversationListDrawn, names), {
+                  timeoutMs: 15000,
+                  intervalMs: 350,
+                });
                 const clicked = await page.evaluate(clickConversationRowInDom, targetLabel);
                 if (clicked) {
                   await pollUntil(() => collector.state.messagesByConv.has(conv.id), {
-                    timeoutMs: 8000,
+                    timeoutMs: 15000,
                     intervalMs: 350,
                   });
                   await page.waitForTimeout(450);
@@ -1157,6 +1198,7 @@ export function registerChatTools(server: McpServer): void {
                         : 'Retry in a moment.'),
                   );
                 }
+                if (!signal.aborted) unshownReplies.delete(shopKey);
                 return formatMessageThread(
                   targetLabel,
                   conv.to_shop_id,
@@ -1285,7 +1327,7 @@ export function registerChatTools(server: McpServer): void {
         const target = resolveChatTarget(targetArgs);
         const stateApi = target.kind === 'product' ? 'pdp/get_pc' : 'shop/get_shop_base_v2';
 
-        return shopeeCaptureAll(shopeeUrl(target.pagePath), {
+        const reply = await shopeeCaptureAll(shopeeUrl(target.pagePath), {
           apiMatches: [stateApi],
           interact: async (page, got) => {
             setLoggedIn(true);
@@ -1426,12 +1468,19 @@ export function registerChatTools(server: McpServer): void {
               }
 
               if (signal.aborted) throw new ToolError('The call was cancelled. Nothing was sent.');
+              // Someone can open another chat in the browser window, so check the message as it leaves.
+              let strayed = false;
+              await page.route(SEND_REQUEST, async (route) => {
+                const request = route.request();
+                if (request.method() !== 'POST') return route.fallback();
+                const sentTo = /"conversation_id":\s*"?(\w+)/.exec(request.postData() ?? '')?.[1];
+                if (sentTo === collector.state.redirection?.id) return route.fallback();
+                strayed = true;
+                return route.fulfill({ status: 403, json: { message: 'wrong_conversation' } });
+              });
               const sendResponse = page
                 .waitForResponse(
-                  (r: Response) =>
-                    r.url().includes('webchat/api/') &&
-                    r.request().method() === 'POST' &&
-                    /\/messages(\?|$)|\/send/i.test(r.url()),
+                  (r: Response) => SEND_REQUEST.test(r.url()) && r.request().method() === 'POST',
                   { timeout: 15000 },
                 )
                 .catch(() => null);
@@ -1444,6 +1493,11 @@ export function registerChatTools(server: McpServer): void {
 
               const response = await sendResponse;
               const body: unknown = await response?.json().catch(() => null);
+              if (strayed) {
+                throw new ToolError(
+                  'Another chat was open in the browser window, so the message was stopped. Nothing was sent.',
+                );
+              }
               const verdict = sendVerdict(response?.status() ?? 0, body);
               if (verdict.outcome === 'refused') {
                 if ((body as { error?: unknown } | null)?.error === ANTIBOT_ERROR) {
@@ -1460,6 +1514,8 @@ export function registerChatTools(server: McpServer): void {
                 );
               }
 
+              // A captcha on the product page must not turn a sent message into an error.
+              got.length = 0;
               return [
                 `✅ **Message sent to ${activeSeller}** (Shop ID \`${target.shopId}\`)`,
                 contextLine,
@@ -1470,10 +1526,13 @@ export function registerChatTools(server: McpServer): void {
                 contextBlock,
               ].join('\n');
             } finally {
+              await page.unroute(SEND_REQUEST).catch(() => {});
               await collector.detach();
             }
           },
         });
+        if (!signal.aborted) unshownReplies.delete(target.shopId);
+        return reply;
       },
     ),
   );
