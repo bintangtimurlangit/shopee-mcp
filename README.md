@@ -132,7 +132,7 @@ Reads of your own account:
 | `get_notifications` | Order updates, promotions, or Shopee updates.                                               |
 | `get_cart`          | Your cart by shop, with variants, quantities, prices and model IDs.                         |
 | `get_shop_vouchers` | A shop's claimable vouchers, and which ones you have claimed.                               |
-| `read_chats`        | Your buyer-seller conversations and message threads, with product/variant cards and quotes. |
+| `read_chats`        | Your chats with sellers and their messages. Reading a chat marks it as read, as in the app. |
 
 Actions on your account. They are experimental, and they are annotated as writes, so a client that confirms writes asks you first:
 
@@ -144,7 +144,7 @@ Actions on your account. They are experimental, and they are annotated as writes
 | `like_product`       | Likes or unlikes a product.                                                                                                                                        |
 | `follow_shop`        | Follows or unfollows a shop.                                                                                                                                       |
 | `claim_shop_voucher` | Claims a shop voucher into your wallet. A claim cannot be undone.                                                                                                  |
-| `chat_seller`        | Opens a product or shop chat, reads recent history, and drafts or sends a message (`dryRun: true` by default; holds on unread replies or duplicate questions).     |
+| `chat_seller`        | Opens a shop's chat, reads the recent messages, and drafts or sends yours. It only drafts unless you pass `dryRun: false`.                                         |
 
 ### Tool annotations
 
@@ -155,9 +155,9 @@ Clients read these MCP tool annotations to decide which calls to confirm with yo
 | Every read tool except `get_flash_sale` and `login` |    yes    |    yes     |     no      |
 | `get_flash_sale` (the deals change between calls)   |    yes    |     no     |     no      |
 | `login`                                             |    no     |    yes     |     no      |
-| Account reads                                       |    yes    |    yes     |     no      |
+| Account reads except `read_chats`                   |    yes    |    yes     |     no      |
 | `like_product`, `follow_shop`, `claim_shop_voucher` |    no     |    yes     |     no      |
-| `preview_checkout`                                  |    no     |    yes     |     no      |
+| `preview_checkout`, `read_chats`                    |    no     |    yes     |     no      |
 | `add_to_cart` (each call adds more)                 |    no     |     no     |     no      |
 | `chat_seller` (`dryRun: true` by default)           |    no     |     no     |     no      |
 | `update_cart_item` (quantity 0 removes the line)    |    no     |    yes     |     yes     |
@@ -165,7 +165,7 @@ Clients read these MCP tool annotations to decide which calls to confirm with yo
 ## How account safety works
 
 - **No orders, no payments.** No tool places an order or pays, and none touches addresses, payment methods or passwords.
-- **`chat_seller` drafts by default.** `chat_seller` defaults to `dryRun: true` (verifies the chat input and Send button without sending) and reads existing messages first, holding before a live send if there are unread seller replies or a duplicate question unless `force: true` is set.
+- **`chat_seller` drafts by default.** It sends only with `dryRun: false`, and only after Shopee confirms the open chat belongs to that shop and its messages have loaded. It holds the message when the seller has unread replies or you already asked the same thing, unless you pass `force: true`. It says a message was sent only when Shopee returns the saved message.
 - **`preview_checkout` only reads.** It ticks the lines you name in the cart, opens the checkout page, reads the figures, and leaves without clicking anything on that page. It then puts the cart's ticks back as they were, and says so if it cannot confirm that.
 - **No personal details in the output.** `get_order_detail` leaves out your address and phone number. `preview_checkout` reports no address, name, phone or payment method.
 - **Shopee's own buttons.** Every action clicks the real button on the real page instead of sending a hand-made request, then reports only what Shopee's response confirmed.
